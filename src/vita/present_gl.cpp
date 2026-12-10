@@ -40,10 +40,12 @@ std::atomic<bool> g_failed{false}, g_up{false};
 GLuint g_tex_panel = 0, g_tex_top = 0, g_tex_bottom = 0;
 GLuint g_prog_rgba = 0, g_prog_bgra = 0;
 
-// Cg, compiled on the console (vitaGL with libshacccg.suprx, as DSVita needs too).
+// Cg, compiled on the console (vitaGL with libshacccg.suprx, as DSVita needs too). vitaGL takes Cg only as
+// GL_CG_*_SHADER_EXT: as GL_*_SHADER it is GLSL for its translator, compiled when the program links, and Cg there
+// crashed glLinkProgram (run 17, second try).
 const char* kVertex =
-    "void main(float2 aPos, float2 aUv, float2 out vUv : TEXCOORD0, float4 out gl_Position : POSITION) {\n"
-    "    gl_Position = float4(aPos, 0.0, 1.0);\n"
+    "void main(float2 aPos, float2 aUv, float2 out vUv : TEXCOORD0, float4 out oPos : POSITION) {\n"
+    "    oPos = float4(aPos, 0.0, 1.0);\n"
     "    vUv = aUv;\n"
     "}\n";
 // The panel is RGBA in memory; melonDS's screens are 0xAARRGGBB, BGRA in memory: swizzled here, not on the CPU.
@@ -57,7 +59,7 @@ const char* kFragmentBgra =
     "}\n";
 
 GLuint shader(GLenum type, const char* src) {
-    const GLuint s = glCreateShader(type);
+    const GLuint s = glCreateShader(type == GL_VERTEX_SHADER ? GL_CG_VERTEX_SHADER_EXT : GL_CG_FRAGMENT_SHADER_EXT);
     glShaderSource(s, 1, &src, nullptr);
     glCompileShader(s);
     GLint ok = 0;
@@ -68,6 +70,7 @@ GLuint shader(GLenum type, const char* src) {
         std::fprintf(stderr, "present: shader did not compile: %s\n", log);
         return 0;
     }
+    std::fprintf(stderr, "present: %s shader compiled\n", type == GL_VERTEX_SHADER ? "vertex" : "fragment");
     return s;
 }
 
@@ -86,6 +89,7 @@ GLuint program(GLuint vs, const char* fragment) {
         std::fprintf(stderr, "present: program did not link\n");
         return 0;
     }
+    std::fprintf(stderr, "present: program linked\n");
     glUseProgram(p);
     glUniform1i(glGetUniformLocation(p, "tex"), 0);
     return p;
@@ -124,7 +128,9 @@ bool init_gl() {
     vglSetCircularPoolSize(2 * 1024 * 1024);
     // (Its result is no success flag: it is true only when the size asked for is beyond the display's, false at
     // 960x544. Taken for a failure, it left vitaGL's start-up logo spinning: run 17.)
+    std::fprintf(stderr, "present: starting vitaGL\n");
     vglInitWithCustomSizes(0, kW, kH, 8 * 1024 * 1024, 24 * 1024 * 1024, 1024 * 1024, 0, SCE_GXM_MULTISAMPLE_NONE);
+    std::fprintf(stderr, "present: vitaGL started; compiling the shaders\n");
     const GLuint vs = shader(GL_VERTEX_SHADER, kVertex);
     g_prog_rgba = program(vs, kFragmentRgba);
     g_prog_bgra = program(vs, kFragmentBgra);
