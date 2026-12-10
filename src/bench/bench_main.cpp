@@ -13,7 +13,8 @@
 //   sync_cycles 256 (16..4096); the Vita runs of 2026-12-10 (docs/PLAN.md) chose them;
 //   timing 0 (off) or N: time where the frame goes (probes.hpp), one call in N (arm7_timing: the same, its old name);
 //   fps_probe 0|1: upstream's log of how often the game makes a new 3D frame and how busy the ARM9 is;
-//   perf_log 0|1: upstream's perf log (off: on the Vita its line for every slow frame costs ~10 ms a frame).
+//   perf_log 0|1: upstream's perf log (off: on the Vita its line for every slow frame costs ~10 ms a frame);
+//   gpu_display 1|0: the Vita shows the DS screens through vitaGL, every frame (1), or the CPU framebuffer (0).
 //
 // On the Vita the paths are fixed, under ux0:data/phantom-vita/: rom.nds, bench.state (optional), bench.txt (optional
 // script), azee.sav (optional) and bench.cfg (optional). Each run writes bench-NN-result.txt (summary, with the
@@ -91,7 +92,9 @@ struct Args {
     bool fps_probe = false;
     // upstream's perf log (emulation time and interpreter use every 60 frames, and a line for every frame over 10 ms:
     // on the Vita that is every frame, and each line a write to the memory card, ~10 ms; hence off by default)
-    bool perf_log = false;  // upstream's probe: how often the game makes a new 3D frame (in the log)
+    bool perf_log = false;
+    // The Vita's display: 1 through vitaGL (every frame, on a thread of its own), 0 the CPU framebuffer (every 15th)
+    bool gpu_display = true;  // upstream's probe: how often the game makes a new 3D frame (in the log)
 
     // One key=value setting; false if the key is unknown.
     bool set(const std::string& kv) {
@@ -112,6 +115,7 @@ struct Args {
         else if (k == "timing" || k == "arm7_timing") timing = v;
         else if (k == "fps_probe") fps_probe = v != 0;
         else if (k == "perf_log") perf_log = v != 0;
+        else if (k == "gpu_display") gpu_display = v != 0;
         else return false;
         return true;
     }
@@ -121,9 +125,9 @@ struct Args {
         char buf[320];
         std::snprintf(buf, sizeof buf,
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
-                      "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d\n",
+                      "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
-                      sync_cycles, timing, fps_probe, perf_log);
+                      sync_cycles, timing, fps_probe, perf_log, gpu_display);
         return buf;
     }
 };
@@ -297,6 +301,8 @@ public:
         last_ms_ = t;
         frame_++;
         // The progress display, every 15 frames (a few hundred microseconds on the Vita: outside the emulation time).
+        // The DS screens: every frame through vitaGL (a copy here, the rest on its thread), every 15th by the CPU.
+        if (args_.gpu_display) ui::screens(f.top, f.bottom);
         if (frame_ % 15 == 0 || frame_ == args_.frames) {
             ui::Progress p;
             p.frame = frame_;
@@ -305,7 +311,7 @@ public:
             p.mean_ms = emu_.mean();
             p.last_ms = f.emu_ms;
             ui::progress(p);
-            ui::screens(f.top, f.bottom);
+            if (!args_.gpu_display) ui::screens(f.top, f.bottom);
         }
         if (csv_)
             std::fprintf(csv_, "%llu,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%lu,%lu\n",
@@ -493,7 +499,7 @@ void* bench_thread(void* p) {
                   a.cpu_speed, a.threaded ? "threaded" : "single-thread",
                   a.state.empty() ? "none" : a.state.filename().string().c_str(),
                   a.script.empty() ? "none" : a.script.filename().string().c_str());
-    report = head + a.describe() + sys_start + report + system_line("end");
+    report = head + a.describe() + sys_start + report + ui::report() + system_line("end");
     std::fputs(report.c_str(), stderr);
     if (std::FILE* f = std::fopen(a.out.string().c_str(), "w")) {
         std::fputs(report.c_str(), f);
@@ -544,7 +550,7 @@ int main(int argc, char** argv) {
     std::setvbuf(stderr, nullptr, _IOLBF, 1024);  // (line by line: a crash must not lose the last lines)
     std::fprintf(stderr, "bench: run %02d; %s", run, a.describe().c_str());
     if (!unknown.empty()) std::fprintf(stderr, "bench: bench.cfg: unknown lines (ignored):%s\n", unknown.c_str());
-    ui::init();
+    ui::init(a.gpu_display);
     std::snprintf(name, sizeof name, "Run %02d", run);
     ui::status(name);
 #else

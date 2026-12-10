@@ -1,0 +1,233 @@
+// The Vita's display through vitaGL, on a thread of its own (see present_gl.hpp).
+#include "present_gl.hpp"
+
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+#include <vitaGL.h>
+
+#include <cstdio>
+#include <cstring>
+
+namespace present {
+
+namespace {
+
+constexpr int kW = 960, kH = 544;
+constexpr int kDsW = 256, kDsH = 192, kDsPixels = kDsW * kDsH;
+// Where the DS screens go: as the framebuffer display has them (src/vita/ui_vita.cpp), so both look the same.
+constexpr int kDsX = 40, kDsTopY = 64, kDsBottomY = 64 + 192 + 16;
+
+// ---- the triple buffer: the emulation thread writes one slot, the present thread reads another, the third waits ----
+struct Slot {
+    uint32_t top[kDsPixels], bottom[kDsPixels];
+};
+Slot g_slots[3];
+int g_write = 0, g_read = 1;           // each owned by its thread
+std::atomic<int> g_middle{2};          // the waiting slot, | kFresh when it holds a frame not yet shown
+constexpr int kFresh = 4;
+SceUID g_ready = -1;                   // signalled when a frame is put in the middle
+
+const uint32_t* g_panel = nullptr;
+std::atomic<bool>* g_panel_dirty = nullptr;
+
+// ---- what it did ----
+std::atomic<uint32_t> g_frames{0}, g_dropped{0};
+uint32_t g_passes = 0, g_presents = 0, g_panel_uploads = 0;
+uint64_t g_upload_us = 0, g_draw_us = 0, g_swap_us = 0;
+std::atomic<bool> g_failed{false}, g_up{false};
+
+// ---- GL ----
+GLuint g_tex_panel = 0, g_tex_top = 0, g_tex_bottom = 0;
+GLuint g_prog_rgba = 0, g_prog_bgra = 0;
+
+// Cg, compiled on the console (vitaGL with libshacccg.suprx, as DSVita needs too).
+const char* kVertex =
+    "void main(float2 aPos, float2 aUv, float2 out vUv : TEXCOORD0, float4 out gl_Position : POSITION) {\n"
+    "    gl_Position = float4(aPos, 0.0, 1.0);\n"
+    "    vUv = aUv;\n"
+    "}\n";
+// The panel is RGBA in memory; melonDS's screens are 0xAARRGGBB, BGRA in memory: swizzled here, not on the CPU.
+const char* kFragmentRgba =
+    "float4 main(float2 vUv : TEXCOORD0, uniform sampler2D tex) : COLOR {\n"
+    "    return float4(tex2D(tex, vUv).rgb, 1.0);\n"
+    "}\n";
+const char* kFragmentBgra =
+    "float4 main(float2 vUv : TEXCOORD0, uniform sampler2D tex) : COLOR {\n"
+    "    return float4(tex2D(tex, vUv).bgr, 1.0);\n"
+    "}\n";
+
+GLuint shader(GLenum type, const char* src) {
+    const GLuint s = glCreateShader(type);
+    glShaderSource(s, 1, &src, nullptr);
+    glCompileShader(s);
+    GLint ok = 0;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[512] = {};
+        glGetShaderInfoLog(s, sizeof log, nullptr, log);
+        std::fprintf(stderr, "present: shader did not compile: %s\n", log);
+        return 0;
+    }
+    return s;
+}
+
+GLuint program(GLuint vs, const char* fragment) {
+    const GLuint fs = shader(GL_FRAGMENT_SHADER, fragment);
+    if (!vs || !fs) return 0;
+    const GLuint p = glCreateProgram();
+    glAttachShader(p, vs);
+    glAttachShader(p, fs);
+    glBindAttribLocation(p, 0, "aPos");
+    glBindAttribLocation(p, 1, "aUv");
+    glLinkProgram(p);
+    GLint ok = 0;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        std::fprintf(stderr, "present: program did not link\n");
+        return 0;
+    }
+    glUseProgram(p);
+    glUniform1i(glGetUniformLocation(p, "tex"), 0);
+    return p;
+}
+
+GLuint texture(int w, int h) {
+    GLuint t = 0;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return t;
+}
+
+// A textured rectangle, in screen pixels.
+void quad(GLuint prog, GLuint tex, int x, int y, int w, int h) {
+    const float x0 = 2.0f * x / kW - 1.0f, x1 = 2.0f * (x + w) / kW - 1.0f;
+    const float y0 = 1.0f - 2.0f * y / kH, y1 = 1.0f - 2.0f * (y + h) / kH;
+    const float pos[8] = {x0, y0, x1, y0, x0, y1, x1, y1};
+    const float uv[8] = {0, 0, 1, 0, 0, 1, 1, 1};
+    glUseProgram(prog);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, pos);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, uv);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+uint64_t now_us() { return sceKernelGetProcessTimeWide(); }
+
+bool init_gl() {
+    // Memory: the game's heap is newlib's (already reserved); vitaGL gets its own pools, kept small. Its circular
+    // pool (per-frame vertex and uniform data; 32 MiB by default) needs little here.
+    vglSetCircularPoolSize(2 * 1024 * 1024);
+    if (!vglInitWithCustomSizes(0, kW, kH, 8 * 1024 * 1024, 24 * 1024 * 1024, 1024 * 1024, 0,
+                                SCE_GXM_MULTISAMPLE_NONE)) {
+        std::fprintf(stderr, "present: vglInit failed\n");
+        return false;
+    }
+    const GLuint vs = shader(GL_VERTEX_SHADER, kVertex);
+    g_prog_rgba = program(vs, kFragmentRgba);
+    g_prog_bgra = program(vs, kFragmentBgra);
+    if (!g_prog_rgba || !g_prog_bgra) return false;
+    glEnableVertexAttribArray(0);
+    glEnableVertexAttribArray(1);
+    g_tex_panel = texture(kW, kH);
+    g_tex_top = texture(kDsW, kDsH);
+    g_tex_bottom = texture(kDsW, kDsH);
+    glViewport(0, 0, kW, kH);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glClearColor(0, 0, 0, 1);
+    std::fprintf(stderr, "present: vitaGL up (free: ram %u KiB, cdram %u KiB)\n",
+                 unsigned(vglMemFree(VGL_MEM_RAM) / 1024), unsigned(vglMemFree(VGL_MEM_VRAM) / 1024));
+    return true;
+}
+
+int thread_main(SceSize, void*) {
+    if (!init_gl()) {
+        g_failed = true;
+        return 0;
+    }
+    g_up = true;
+    bool have_frame = false;
+    for (;;) {
+        SceUInt timeout = 100 * 1000;  // (the panel is redrawn at least ten times a second)
+        sceKernelWaitSema(g_ready, 1, &timeout);
+        const uint64_t t0 = now_us();
+        if (g_middle.load() & kFresh) {
+            g_read = g_middle.exchange(g_read) & 3;
+            const Slot& s = g_slots[g_read];
+            glBindTexture(GL_TEXTURE_2D, g_tex_top);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kDsW, kDsH, GL_RGBA, GL_UNSIGNED_BYTE, s.top);
+            glBindTexture(GL_TEXTURE_2D, g_tex_bottom);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kDsW, kDsH, GL_RGBA, GL_UNSIGNED_BYTE, s.bottom);
+            have_frame = true;
+            g_presents++;
+        }
+        if (g_panel_dirty->exchange(false)) {
+            glBindTexture(GL_TEXTURE_2D, g_tex_panel);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, g_panel);
+            g_panel_uploads++;
+        }
+        const uint64_t t1 = now_us();
+        glClear(GL_COLOR_BUFFER_BIT);
+        quad(g_prog_rgba, g_tex_panel, 0, 0, kW, kH);
+        if (have_frame) {
+            quad(g_prog_bgra, g_tex_top, kDsX, kDsTopY, kDsW, kDsH);
+            quad(g_prog_bgra, g_tex_bottom, kDsX, kDsBottomY, kDsW, kDsH);
+        }
+        const uint64_t t2 = now_us();
+        vglSwapBuffers(GL_FALSE);
+        const uint64_t t3 = now_us();
+        g_upload_us += t1 - t0;
+        g_draw_us += t2 - t1;
+        g_swap_us += t3 - t2;
+        g_passes++;
+    }
+}
+
+}  // namespace
+
+bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty) {
+    g_panel = panel;
+    g_panel_dirty = panel_dirty;
+    g_ready = sceKernelCreateSema("present", 0, 0, 1, nullptr);
+    const SceUID t = sceKernelCreateThread("present", &thread_main, 0x10000100, 256 * 1024, 0, 0, nullptr);
+    if (g_ready < 0 || t < 0 || sceKernelStartThread(t, 0, nullptr) < 0) {
+        std::fprintf(stderr, "present: cannot start the thread\n");
+        return false;
+    }
+    // vitaGL's start (shaders compiled on the console) takes a moment: wait for the first sign of life or failure.
+    for (int i = 0; i < 1500 && !g_failed && !g_up; i++) sceKernelDelayThread(10 * 1000);
+    if (!g_up) std::fprintf(stderr, "present: vitaGL did not come up\n");
+    return g_up;
+}
+
+void frame(const uint32_t* top, const uint32_t* bottom) {
+    if (!g_up) return;
+    Slot& s = g_slots[g_write];
+    std::memcpy(s.top, top, sizeof s.top);
+    std::memcpy(s.bottom, bottom, sizeof s.bottom);
+    const int old = g_middle.exchange(g_write | kFresh);
+    if (old & kFresh) g_dropped++;  // (the present thread never took the frame before this one)
+    g_write = old & 3;
+    g_frames++;
+    sceKernelSignalSema(g_ready, 1);  // (fails harmlessly when already signalled)
+}
+
+std::string report() {
+    char buf[320];
+    if (!g_up) return "display: vitaGL failed to start (see the log)\n";
+    const double n = g_passes ? double(g_passes) : 1.0;
+    std::snprintf(buf, sizeof buf,
+                  "display: vitaGL, own thread: %u frames handed over, %u shown, %u replaced before shown; "
+                  "%u passes, %u panel uploads\n"
+                  "display: per pass, ms: upload %.2f, draw %.2f, swap %.2f\n",
+                  unsigned(g_frames.load()), g_presents, unsigned(g_dropped.load()), g_passes, g_panel_uploads,
+                  g_upload_us / n / 1000.0, g_draw_us / n / 1000.0, g_swap_us / n / 1000.0);
+    return buf;
+}
+
+}  // namespace present

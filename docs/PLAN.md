@@ -224,6 +224,12 @@ then each over-counted by the clock's own cost, about 6 ms a frame in all, since
   card each frame. The bench turns it off now (perf_log=0). Two guest thread switches a frame: the fibers cost
   nothing measurable.
 
+Runs 15-16, with the perf log off and the clock's cost taken out of the probes: 86.7 ms emulation, 87.4 ms wall,
+11.4 frames/s (run 16, nothing timed). The calibrated split moves time from the I/O to what is left: on the heavy
+frame the geometry engine is 24.2 ms, the ARM9 I/O 12.0 ms and the recompiled ARM9 with the runtime ~33 ms (2.5 ms
+on light frames); timers 2-2.5 ms a frame. The game's tick is then about 60 ms of geometry, I/O and game code
+together, as before, with more of it in the game code and the runtime's memory access than the first split said.
+
 ## Upstream policy
 
 `upstream/phantom-tracks` stays an unmodified submodule. Changes the Vita needs before upstream accepts them (or that

@@ -1,9 +1,11 @@
-// ph_bench's progress display. On the Vita it draws straight into the display's framebuffer (src/vita/ui_vita.cpp):
-// the phase, the frame count, a progress bar and both DS screens, and keeps the screen from dimming. Elsewhere the
-// calls do nothing (the desktop run prints to stderr).
+// ph_bench's progress display. On the Vita (src/vita/ui_vita.cpp) it shows the phase, the frame count, a progress
+// bar and both DS screens, and keeps the screen from dimming: drawn by the CPU straight into the display's
+// framebuffer, or through vitaGL (src/vita/present_gl.cpp) on a thread of its own. Elsewhere the calls do nothing (the
+// desktop run prints to stderr).
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace ui {
 
@@ -14,7 +16,8 @@ struct Progress {
 };
 
 #ifdef __vita__
-void init();
+// gpu: through vitaGL (falls back to the framebuffer if vitaGL does not start).
+void init(bool gpu);
 // The current phase, as one line ("Reading the ROM", "Measuring", an error...).
 void status(const char* text);
 void progress(const Progress& p);
@@ -22,12 +25,15 @@ void progress(const Progress& p);
 void screens(const uint32_t* top, const uint32_t* bottom);
 // Keeps the screen on (the system's idle timers start again).
 void keep_awake();
+// How the display went, as report lines.
+std::string report();
 #else
-inline void init() {}
+inline void init(bool) {}
 inline void status(const char*) {}
 inline void progress(const Progress&) {}
 inline void screens(const uint32_t*, const uint32_t*) {}
 inline void keep_awake() {}
+inline std::string report() { return {}; }
 #endif
 
 }  // namespace ui

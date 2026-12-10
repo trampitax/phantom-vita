@@ -1,0 +1,27 @@
+// The Vita's display through vitaGL (the GPU), on a thread of its own.
+//
+// Step 1 of the GPU renderer (docs/PLAN.md): the frames melonDS's software renderer makes go to the screen as two
+// textures, drawn by the GPU, so that the vitaGL side (init, memory, shaders compiled on the console, uploads, swaps)
+// is in place and measured before any rendering moves to the GPU.
+//
+// The emulation thread only copies the two screens into a triple buffer (present_frame); the present thread takes the
+// newest, uploads it and draws it with a full-screen panel (a CPU-drawn RGBA picture: the bench's text) behind.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <string>
+
+namespace present {
+
+// Starts vitaGL and the present thread. `panel` is 960x544 RGBA (0xAABBGGRR), uploaded again whenever `panel_dirty`
+// is set. False if vitaGL did not start (the reason is in the log); nothing else is then usable.
+bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty);
+
+// The two DS screens (256x192, 0xAARRGGBB), copied: they may be reused once this returns.
+void frame(const uint32_t* top, const uint32_t* bottom);
+
+// What the present thread did so far, as report lines.
+std::string report();
+
+}  // namespace present

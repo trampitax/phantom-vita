@@ -1,13 +1,18 @@
-// ph_bench's progress display on the Vita (src/bench/ui.hpp): one 960x544 framebuffer in CDRAM, drawn by the CPU
-// with upstream's 8x8 public-domain font. Single-buffered: an update may tear, which is fine for a progress screen.
+// ph_bench's progress display on the Vita (src/bench/ui.hpp): one 960x544 picture drawn by the CPU with upstream's
+// 8x8 public-domain font. Either the display's framebuffer itself, in CDRAM (single-buffered: an update may tear,
+// which is fine for a progress screen), or a picture in RAM that the vitaGL present thread uploads when it changes,
+// the DS screens then going to the GPU as textures (present_gl.hpp).
 #include <psp2/display.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 
+#include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "font8x8_basic.h"
+#include "present_gl.hpp"
 #include "ui.hpp"
 
 namespace ui {
@@ -15,7 +20,9 @@ namespace ui {
 namespace {
 
 constexpr int kW = 960, kH = 544, kPitch = 960;
-uint32_t* fb = nullptr;
+uint32_t* fb = nullptr;  // what the CPU draws into: the framebuffer, or the vitaGL panel
+bool gpu = false;        // the DS screens go through vitaGL
+std::atomic<bool> dirty{true};  // (vitaGL: the panel changed since the present thread last uploaded it)
 
 // Colours as the display reads them (A8B8G8R8: 0xAABBGGRR in memory order).
 constexpr uint32_t kBg = 0xFF201810, kText = 0xFFE0E0E0, kDim = 0xFF909090, kAccent = 0xFF40C0F0, kBar = 0xFF305070;
@@ -67,19 +74,19 @@ void blit(const uint32_t* src, int y0) {
 
 }  // namespace
 
-void init() {
+namespace {
+
+bool init_framebuffer() {
     const unsigned size = (kPitch * kH * 4 + 0x3FFFF) & ~0x3FFFFu;  // (CDRAM blocks: 256 KiB multiples)
     const SceUID block = sceKernelAllocMemBlock("ph_bench_fb", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, size, nullptr);
-    if (block < 0) return;
+    if (block < 0) return false;
     void* base = nullptr;
-    if (sceKernelGetMemBlockBase(block, &base) < 0) return;
+    if (sceKernelGetMemBlockBase(block, &base) < 0) return false;
     fb = static_cast<uint32_t*>(base);
-    fill(0, 0, kW, kH, kBg);
-    text(40, 20, 3, kAccent, "PH bench");
-    text(kDsX, kDsTopY - 14, 1, kDim, "top screen");
-    text(kDsX, kDsBottomY - 14, 1, kDim, "bottom screen");
-    fill(kDsX, kDsTopY, 256, 192, 0xFF000000);
-    fill(kDsX, kDsBottomY, 256, 192, 0xFF000000);
+    return true;
+}
+
+void show_framebuffer() {
     SceDisplayFrameBuf f{};
     f.size = sizeof f;
     f.base = fb;
@@ -88,11 +95,40 @@ void init() {
     f.width = kW;
     f.height = kH;
     sceDisplaySetFrameBuf(&f, SCE_DISPLAY_SETBUF_NEXTFRAME);
+}
+
+}  // namespace
+
+void init(bool want_gpu) {
+    static uint32_t* panel = static_cast<uint32_t*>(std::malloc(size_t(kPitch) * kH * 4));
+    fb = want_gpu ? panel : nullptr;
+    if (!fb && !init_framebuffer()) return;
+    fill(0, 0, kW, kH, kBg);
+    text(40, 20, 3, kAccent, "PH bench");
+    text(kDsX, kDsTopY - 14, 1, kDim, "top screen");
+    text(kDsX, kDsBottomY - 14, 1, kDim, "bottom screen");
+    fill(kDsX, kDsTopY, 256, 192, 0xFF000000);
+    fill(kDsX, kDsBottomY, 256, 192, 0xFF000000);
+    text(kTextX, 20, 2, kDim, want_gpu ? "display: vitaGL" : "display: framebuffer");
+    if (want_gpu) {
+        dirty = true;
+        gpu = present::start(fb, &dirty);
+        if (!gpu) {  // (the reason is in the log) back to the framebuffer, with the same picture
+            if (init_framebuffer()) {
+                std::memcpy(fb, panel, size_t(kPitch) * kH * 4);
+                line(-1, 2, kAccent, "display: vitaGL FAILED, framebuffer");
+            }
+        }
+    }
+    if (!gpu) show_framebuffer();
     keep_awake();
 }
 
+std::string report() { return gpu ? present::report() : std::string("display: framebuffer, CPU blit\n"); }
+
 void status(const char* s) {
     line(0, 2, kText, s);
+    dirty = true;
     keep_awake();
 }
 
@@ -111,10 +147,15 @@ void progress(const Progress& p) {
     const double left = p.frame ? p.elapsed_s / double(p.frame) * double(p.total - p.frame) : 0.0;
     std::snprintf(buf, sizeof buf, "elapsed %d s, about %d s left", int(p.elapsed_s), int(left));
     line(7, 2, kDim, buf);
+    dirty = true;
     keep_awake();
 }
 
 void screens(const uint32_t* top, const uint32_t* bottom) {
+    if (gpu) {
+        if (top && bottom) present::frame(top, bottom);
+        return;
+    }
     blit(top, kDsTopY);
     blit(bottom, kDsBottomY);
 }
