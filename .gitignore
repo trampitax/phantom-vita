@@ -1,0 +1,11 @@
+# Build output
+/build*/
+*.elf
+*.velf
+*.self
+*.vpk
+
+# Game data: never commit it
+*.nds
+/rom/
+/data/

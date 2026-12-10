@@ -1,0 +1,3 @@
+[submodule "upstream/phantom-tracks"]
+	path = upstream/phantom-tracks
+	url = https://github.com/dguillot-gh/phantom-tracks.git
