@@ -242,6 +242,13 @@ thread waits for the GPU (glFinish) before writing, and writes the textures in p
 Getting there: vglInit's result is no success flag (false at 960x544), and Cg shaders must be created as
 GL_CG_*_SHADER_EXT (as GL_*_SHADER vitaGL reads them as GLSL and compiles them at link time, which crashed).
 
+Run 17.2 (in place writes, waiting for the GPU): 11.1 frames/s; per pass 0.40 ms waiting for the GPU, 0.89 ms
+upload, 0.29 ms draw and swap, on the present thread. The blue band stayed. Run 19, the same with the 3D drawn on the
+emulation thread (threaded=0): no band, 8.1 frames/s (render 76.5 ms). So the band comes from melonDS's threaded 3D on
+the Vita, not from vitaGL: the emulation thread composes 3D lines the 3D thread has not drawn yet (still the clear
+colour), now and then. Suspect: a frame on which GetLine does not wait (GPU3D.AbortFrame) leaves the scanline count
+ahead. Not fixed: in GPU step 2 the 2D composes on the GPU from the whole finished 3D frame, without that count.
+
 ## Upstream policy
 
 `upstream/phantom-tracks` stays an unmodified submodule. Changes the Vita needs before upstream accepts them (or that
