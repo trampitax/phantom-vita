@@ -196,6 +196,34 @@ rest). Upstream's notes say both games draw their 3D at 30 frames/s, with some s
 - The bench's frames/s are emulated DS frames: 10.4 is 17 % of full speed, 3.5 new pictures a second in this scene.
 - The heavy frame in three on the Vita is the game's own work: its ARM9 code, the geometry it sends, the I/O.
 
+### 2026-12-10, Vita, ph_bench: every part of a frame
+
+Runs 12-14: upstream's speed-ups on (the bench's defaults from now on), 1800 frames. Run 13 (nothing timed): 87.5 ms
+emulation, 97.9 ms wall, 10.2 frames/s. Means per frame in run 12, by part (one call in 16 timed; the parts were
+then each over-counted by the clock's own cost, about 6 ms a frame in all, since taken out):
+
+| part | light frames (2 in 3) | heavy frame (1 in 3, the game's tick) |
+|---|---:|---:|
+| render on the emulation thread (2D, and composing the 3D) | 41.9 | 42.1 |
+| of it, waiting for the 3D thread | 1.7 | 1.7 |
+| ARM7 | 13.8 | 15.9 |
+| geometry engine (GPU3D::Run) | 2.3 | 26.2 |
+| ARM9 I/O (mostly the GX FIFO, it seems) | 0.1 | 33.2 |
+| scheduler, without the render | 9.6 | 13.4 |
+| timers | 5.4 | 6.8 |
+| DMA | 0.0 | 1.1 |
+| recompiled ARM9 and the runtime (what is left) | ~0 | ~9 |
+
+- The 2D is the biggest part: 42 ms on every frame, on the emulation thread.
+- The 3D rasteriser costs about 104 ms per new picture (run 14 draws it on the emulation thread: 146 ms render on
+  heavy frames) but runs on its own core and is hidden at this speed. At full speed it would have 50 ms per picture:
+  too slow as well.
+- The game's tick costs ~75 ms more than a light frame, and 60 of them are the geometry: melonDS's geometry engine and
+  the GX command writes. The recompiled game code itself is cheap (~9 ms a tick).
+- The ~10 ms outside the emulation was upstream's perf log: its line for every frame over 10 ms, written to the memory
+  card each frame. The bench turns it off now (perf_log=0). Two guest thread switches a frame: the fibers cost
+  nothing measurable.
+
 ## Upstream policy
 
 `upstream/phantom-tracks` stays an unmodified submodule. Changes the Vita needs before upstream accepts them (or that

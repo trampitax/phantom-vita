@@ -34,6 +34,7 @@ inline uint64_t now_x16() {
 }
 
 uint32_t g_every = 0;  // 0: off
+uint64_t g_clock_cost = 0;  // what one timed interval adds by reading the clock (1/16 us), taken out of each
 uint32_t g_countdown[kParts] = {};
 uint32_t g_calls[kParts] = {};
 uint64_t g_est_x16[kParts] = {};  // estimated time (sampled time x g_every), 1/16 us
@@ -72,7 +73,8 @@ inline void leave(bool timed) {
     g_depth--;
     if (!timed) return;
     const Level& l = g_stack[g_depth];
-    const uint64_t spent = now_x16() - l.t0;
+    const uint64_t raw = now_x16() - l.t0;
+    const uint64_t spent = raw > g_clock_cost ? raw - g_clock_cost : 0;
     g_est_x16[l.part] += (spent - l.inner) * g_every;
     if (g_depth > 0) g_stack[g_depth - 1].inner += spent;
     else g_timing = false;
@@ -133,6 +135,14 @@ namespace bench {
 void probes_timing(int sample_every) {
     g_every = sample_every > 0 ? uint32_t(sample_every) : 0;
     for (uint32_t& c : g_countdown) c = 0;
+    // The clock's own cost: back-to-back reads. (Counted 16 times over, it made the parts add up to more than the
+    // frame on the Vita: about 6 ms a frame in run 12.)
+    if (g_every) {
+        constexpr int kReads = 4096;
+        const uint64_t t0 = now_x16();
+        for (int i = 0; i < kReads; i++) (void)now_x16();
+        g_clock_cost = (now_x16() - t0) / kReads;
+    }
 #ifdef __vita__
     bench_vita_wait3d_timing(g_every != 0);
 #endif

@@ -12,7 +12,8 @@
 //   rtc_batch=1 spu_batch=1 sync_cycles=64): mic_fast 1, spi_instant 1, rtc_batch 64 (1..64), spu_batch 32 (1..32),
 //   sync_cycles 256 (16..4096); the Vita runs of 2026-12-10 (docs/PLAN.md) chose them;
 //   timing 0 (off) or N: time where the frame goes (probes.hpp), one call in N (arm7_timing: the same, its old name);
-//   fps_probe 0|1: upstream's log of how often the game makes a new 3D frame and how busy the ARM9 is.
+//   fps_probe 0|1: upstream's log of how often the game makes a new 3D frame and how busy the ARM9 is;
+//   perf_log 0|1: upstream's perf log (off: on the Vita its line for every slow frame costs ~10 ms a frame).
 //
 // On the Vita the paths are fixed, under ux0:data/phantom-vita/: rom.nds, bench.state (optional), bench.txt (optional
 // script), azee.sav (optional) and bench.cfg (optional). Each run writes bench-NN-result.txt (summary, with the
@@ -87,7 +88,10 @@ struct Args {
     bool mic_fast = true, spi_instant = true;
     int rtc_batch = 64, spu_batch = 32, sync_cycles = 256;
     int timing = 0;  // 0: off; N: time one call in N (probes.hpp)
-    bool fps_probe = false;  // upstream's probe: how often the game makes a new 3D frame (in the log)
+    bool fps_probe = false;
+    // upstream's perf log (emulation time and interpreter use every 60 frames, and a line for every frame over 10 ms:
+    // on the Vita that is every frame, and each line a write to the memory card, ~10 ms; hence off by default)
+    bool perf_log = false;  // upstream's probe: how often the game makes a new 3D frame (in the log)
 
     // One key=value setting; false if the key is unknown.
     bool set(const std::string& kv) {
@@ -107,6 +111,7 @@ struct Args {
         else if (k == "sync_cycles") sync_cycles = v;
         else if (k == "timing" || k == "arm7_timing") timing = v;
         else if (k == "fps_probe") fps_probe = v != 0;
+        else if (k == "perf_log") perf_log = v != 0;
         else return false;
         return true;
     }
@@ -116,9 +121,9 @@ struct Args {
         char buf[320];
         std::snprintf(buf, sizeof buf,
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
-                      "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d\n",
+                      "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
-                      sync_cycles, timing, fps_probe);
+                      sync_cycles, timing, fps_probe, perf_log);
         return buf;
     }
 };
@@ -463,7 +468,7 @@ void* bench_thread(void* p) {
     opt.cpu_speed = a.cpu_speed;
     opt.video.renderer = ntr::Renderer::Software;
     opt.video.threaded = a.threaded;
-    opt.perf = true;  // the runtime's own log line every 60 frames: emulation time and interpreter use
+    opt.perf = a.perf_log;
     opt.mic_fast = a.mic_fast;
     opt.spi_instant = a.spi_instant;
     opt.rtc_batch = a.rtc_batch;
