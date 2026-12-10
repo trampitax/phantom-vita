@@ -8,35 +8,197 @@ Read from `upstream/phantom-tracks/engine`:
 
 | Piece | Where | Vita impact |
 |---|---|---|
-| Recompiled game code | generated C11, `ntr/recomp.h` | Portable. Guest memory goes through a 4 KiB page table (`read_pages`/`write_pages`), so host pointer width does not matter. |
-| Game module | built as a shared library and loaded with `ntr_game_load` | The Vita cannot load it at runtime. Link it statically into the executable; build it on the PC from the user's ROM. |
-| Fibers | `runtime/src/fiber.cpp`: Win32 fibers, ARM64 assembly, `ucontext` otherwise | Needs an ARMv7 context switch (r4-r11, sp, lr, d8-d15). |
+| Recompiled game code | generated C11, `ntr/recomp.h` | Portable. Guest memory goes through a 4 KiB page table (`read_pages`/`write_pages`), so host pointer width does not matter. Flags live in `uint32_t` fields and cycles in `int64_t`: fine on AArch64, costlier on ARMv7. |
+| Game module | a freestanding shared library; its one export, `ntr_game_load`, gets the host's services and hooks by table | Link it statically and call `ntr_game_load` directly: the simplest start. Loading it at run time is possible later (VitaSDK has `libdl`, and eidos-vita already uses it), which would let one VPK serve a game module built separately. |
+| Fibers | `runtime/src/fiber.cpp`: Win32 fibers, ARM64 assembly, `ucontext` otherwise | Try the Vita's own `SceFiber` (`psp2/fiber.h`) first; write an ARMv7 context switch (r4-r11, sp, lr, d8-d15) only if it falls short. |
 | NitroSDK replacements | `runtime/src/nitro.cpp` (thread switch, IRQ dispatch) | Should work unchanged. |
-| ARM7, sound, 2D, 3D, timers, DMA | melonDS submodule, patched by string replacement in `third_party/CMakeLists.txt` | ARM7 runs on melonDS's interpreter. CPU cost on a 444 MHz Cortex-A9 is the main unknown. |
-| Renderer | melonDS OpenGL renderer; on Android, under OpenGL ES 3.2 via `frontend/src/gles_compat.cpp` | The Vita (vitaGL / GXM) has no ES 3.2. Use melonDS's software renderer first, then a GXM renderer. |
+| ARM7, sound, 2D, 3D, timers, DMA | melonDS submodule, patched by string replacement in `third_party/CMakeLists.txt` | ARM7 runs on melonDS's interpreter: the biggest CPU cost upstream measures (below). Most patches touch the GL renderers we will not use. |
+| Renderer | melonDS OpenGL / Compute renderers; on Android under OpenGL ES 3.2 via `frontend/src/gles_compat.cpp` | vitaGL has no ES 3.2 features (integer textures, UBOs, `texelFetch`, compute), so melonDS's GL renderers cannot run on it. Use melonDS's software renderer first, then GPU renderers on vitaGL with Cg shaders, as DSVita does. |
+| Front end | SDL + OpenGL; holds the game-specific input logic (controller pointer, item aiming, choices with the D-pad) | Keep that logic; take the platform layer (vitaGL, audio, memory, VPK) from eidos-vita. |
 
-## Prior art to reuse
+## What upstream has measured
 
-- `~/projects/eidos-vita`: our own Vita port of eidos (Pokémon Black/White). It already runs on real hardware.
-  It has the VitaSDK CMake setup, VPK packaging, two-screen layout, touch, and drawing and sound on their own threads.
-- [DSVita](https://github.com/Grarak/DSVita): a DS emulator for the Vita, with a 3D renderer that runs on the Vita's GPU.
+`games/ph/docs/PROFILE-2026-11-25.md`, share of the app's CPU on a Moto G Stylus 2025:
+
+| Part | Share |
+|---|---:|
+| melonDS ARM7 interpreter | 26-31% |
+| Recompiled ARM9 game code | 16% |
+| Renderer (2D, 3D) + 3D geometry | ~13% |
+| Timers, DMA, scheduler, runtime glue, memcpy | ~15% |
+
+The same phone runs Spirit Tracks unpaced at ~95 fps with the software renderer at 1x: about 10 ms a frame, nearly all
+on one thread. A 444 MHz Cortex-A9 is roughly 10-20x slower per core, so the unchanged engine would need 100-200 ms a
+frame on the Vita. Even split across the three cores an application gets, the recompiled ARM9 code alone is close to
+the 16.7 ms budget.
+
+**Expectation:** the unchanged engine runs on the Vita, but well under full speed. 60 fps means replacing the ARM7
+interpreter and the renderers, not tuning them. That is the core of this project, not its polish.
+
+Note: the Vita is ARM, so a JIT (as in DSVita) runs ARM9 code almost as is. The recompiled C pays for flags in memory,
+page-table lookups and cycle counting, so on this host it is not obviously faster than a good JIT.
+
+## What we take from where
+
+| Project | Licence | What we take |
+|---|---|---|
+| [zeldaret/ph](https://github.com/zeldaret/ph) | CC0-1.0 | Function bounds (phantom-tracks already uses them); names and structures for hooks and improvements |
+| [phantom-tracks](https://github.com/dguillot-gh/phantom-tracks) | GPL-3.0 | Recompiled ARM9, runtime, NitroSDK replacements, controller logic, improvements (widescreen, HD text, achievements) |
+| [melonDS](https://github.com/melonDS-emu/melonDS) | GPL-3.0 | Timers, DMA, IPC, SPU mixing: whatever we do not replace |
+| [DSVita](https://github.com/Grarak/DSVita) | GPL-3.0 | ARM7 HLE (`src/core/hle/`: Nitro sound driver, mic, touch, RTC), 2D and 3D renderers on the GPU (vitaGL + Cg shaders, texture cache) |
+| `~/projects/eidos-vita` (eidos) | MIT | Vita platform layer: VitaSDK CMake, VPK, vitaGL setup, extended memory, audio, two screens, touch, clocks |
+| [vitaGL](https://github.com/Rinnegatamante/vitaGL) | LGPL-3.0 | OpenGL on GXM: presentation and the GPU renderers |
+
+All of them can go into a GPL-3.0 program. Keep MIT copyright notices, and check the licence of anything taken from
+DSVita's own third-party code (vixl, rcheevos, soundtouch, kubridge) when we take it.
+
+### DSVita notes
+
+- Its compatibility list says PH and ST run with ARM7 emulation set to HLE: the piece that costs most upstream
+  already works for this game on the Vita.
+- Known gaps it lists: some z-fighting, no fog, no scanline rendering. Check what PH needs.
+- It is written in Rust, and its HLE talks to its own core, not to melonDS. Plan: port the pieces we need to C/C++,
+  one at a time, crediting DSVita, rather than mixing a (patched) Rust toolchain into the build.
 
 ## Phases
 
 | # | Goal | Done when |
 |---|---|---|
-| 0 | Build and play phantom-tracks on Windows or Linux with our own ROM | It plays past the intro |
+| 0 | Build and play phantom-tracks on Windows or Linux with our own ROM | It plays past the intro (done 2026-12-10, Linux) |
+| 0.5 | Measure before porting (below) | Which pieces we write, port from DSVita or keep from melonDS, written here |
 | 1 | Desktop build with the game module linked statically and the software renderer | Same result as phase 0 |
-| 2 | Vita build: VitaSDK toolchain, ARMv7 fibers, software renderer, front end from eidos-vita | Boots to the title screen on hardware |
-| 3 | Measure: frame time split between recompiled code, ARM7, 2D, 3D, sound | A profile on real hardware |
-| 4 | Speed: GXM 3D renderer, threads for 2D/3D/sound, cheaper ARM7 where possible | 60 fps in the overworld and dungeons |
-| 5 | Polish: controls, screen layouts, saves, settings | Finishable |
+| 2 | Vita build: VitaSDK toolchain, fibers, software renderer, platform layer from eidos-vita | Boots to the title screen on hardware |
+| 3 | Profile on hardware: frame time split between recompiled code, ARM7, 2D, 3D, sound | A profile on real hardware |
+| 4 | Replace what costs too much: DSVita's ARM7 HLE, its 2D and 3D renderers on vitaGL, threads for 2D/3D/sound, ARMv7-friendlier generated code | 60 fps in the overworld and dungeons |
+| 5 | Polish: controls, screen layouts, saves, settings; then upstream's improvements that cost CPU or GPU (widescreen on the top screen, 2x 3D) | Finishable |
 
-Phase 3 decides whether the project is viable: if melonDS's ARM7 and 2D cost too much on the Vita, those pieces
-need replacing, not just tuning.
+### Phase 0.5: measure first
+
+Phases 1 and 2 cost a lot before phase 3 can say whether the approach works. Cheaper checks first:
+
+1. Play PH on DSVita on our Vita, ARM7 emulation set to HLE: where we start from, with every piece optimised.
+2. On the PC build from phase 0: milliseconds per frame for each part (upstream's `perf_log` and the
+   `FfccRenderNs` patch), software renderer, in the overworld, a dungeon and at sea.
+3. On the Vita: build only melonDS's core (ARM7 interpreter, SPU, software 2D and 3D) in eidos-vita's skeleton and
+   time it.
+
+The question is not whether to go on but how: which pieces we write, which we port from DSVita and which we keep
+from melonDS. A port is worth it even if PH runs well on DSVita, for what an emulator cannot easily do: controller
+play, HD text, widescreen, achievements.
+
+## Measurements
+
+### 2026-12-10, PC, phantom-tracks `67b1341` as is
+
+Ryzen 5 3500U (Zen+, 4 cores / 8 threads) under WSL2. WSLg gives OpenGL through llvmpipe, so drawing and the swap
+also run on the CPU. Software renderer 1x, settings as they came: ARM9 at 4x the DS's clock, 60 fps interpolation on.
+Two minutes of play from the intro to just before the sword.
+
+| Part | Average | Worst in a second |
+|---|---:|---:|
+| game (recompiled ARM9 + ARM7 + the rest of melonDS) | 9.4 ms | up to 36 ms |
+| render (melonDS software 2D + 3D) | 3.0 ms | up to 15 ms |
+| draw + swap (llvmpipe, CPU) | ~6 ms | |
+| fps | 54 | 47 at worst |
+
+Scaled to a 444 MHz Cortex-A9 (roughly 20x slower per core than this Ryzen at boost): game ~190 ms and render ~60 ms a
+frame, about 4 fps. It confirms the estimate above. Rough: WSL, llvmpipe competing for the CPU, the ARM9 overclock and
+the interpolation all inflate it, and the ARM7 is not separated from the game code (no `perf` in this WSL).
+The recompiled game code is ~30 MB of x86-64 text (`libph_game.so`), the runtime ~8 MB: memory is no problem.
+
+### 2026-12-10, Vita, DSVita 0.9.4
+
+PH played on real hardware at the stock 444 MHz (checked with PSVshell), ARM7 emulation set to HLE: about 60 fps,
+smooth, no graphics, sound, mic or touch problems seen up to just before the sword. With Framelimit at 100% the game
+still felt about 2x too fast: not checked further, as we will not use DSVita's frame pacing. So a Vita can run PH at full speed with
+DSVita's pieces: ARM9 through its JIT, ARM7 through HLE, 2D and 3D on the GPU through vitaGL.
+
+What that leaves open for us: everything but the ARM9 can come from DSVita, so the question becomes whether the
+recompiled C for the ARM9 (plus the runtime and what we keep of melonDS) is as fast on the Vita as DSVita's JIT. The
+PC measurement above does not separate it; phase 0.5 step 3 has to.
+
+### 2026-12-10, Vita, ph_bench (phantom-tracks `67b1341` unchanged, linked statically)
+
+The first full run on hardware: 444 MHz, the game's C at -O2 (GCC 15), melonDS's software renderer with its 3D thread,
+ARM9 at 4x, the PC's save state near the sword and bench/walk.txt (Link walking), 1800 frames.
+
+| ms per frame | mean | p50 | p95 | max |
+|---|---:|---:|---:|---:|
+| emulation | 133.2 | 113.0 | 182.8 | 273.2 |
+| of it, melonDS rendering (2D + 3D) | 42.9 | 43.0 | 44.4 | 50.3 |
+| the rest (recompiled ARM9, ARM7 interpreter, timers, DMA, sound) | 90.2 | 69.5 | 139.6 | 225.5 |
+
+- 7.0 frames/s: 8x short of the DS's 59.8. Steady over the whole run (131-135 ms in every 300-frame window).
+- The ARM9 runs entirely recompiled: about 117 instructions a frame go through the interpreter.
+- The same bench on the PC (Ryzen 5 3500U) took 7.4 ms: the Vita is about 18x slower, as estimated.
+- Rendering alone (43 ms) is 2.6 frames' worth of time: a GPU renderer (DSVita's approach) is not optional.
+- "The rest" is bimodal (1216 frames at ~68 ms, 584 at ~136 ms). It is not yet split between ARM7 and ARM9.
+
+Getting there took four fixes, now in CMakeLists.txt and src/vita/: libstdc++ reaches pthread through weak references
+that the linker turns into nops unless forced in (-Wl,-u: pthread_cancel, pthread_once, pthread_cond_*); melonDS's
+semaphores and mutexes on the kernel's objects (VitaSDK's pthread waits by polling); fibers as kernel threads handing
+a baton (a stack switch of our own was stopped by the kernel when it blocked on a foreign stack, stop reason 0x10006;
+SceFiber was dropped before the pthread cause was found, and may be worth trying again).
+
+### 2026-12-10, PC, ph_bench: the ARM7 and upstream's speed-ups
+
+The ARM7 timer (src/bench/arm7_timer.cpp, a link-time wrapper on melonDS's ARM7 interpreter) and upstream's speed-ups
+as bench settings; 600 frames each, same scene. The PC is noisy (the baseline ran 7-9 ms): read the ARM7 column.
+
+| settings | emulation | the rest | of it ARM7 | ARM7 calls a frame |
+|---|---:|---:|---:|---:|
+| melonDS's behaviour (64-cycle sync) | 8.9 | 6.8 | 4.2-4.5 | 9800 |
+| mic_fast | 5.9 | 3.7 | 1.5 | 9600 |
+| spi_instant, rtc_batch=64, spu_batch=32, sync_cycles=256 (each alone) | 6.7-7.1 | 5.1-5.2 | 3.2-3.5 | 3600-9600 |
+| all of them (not cpu_speed) | 4.3 | 2.6 | 1.0 | 2800 |
+
+- The ARM7 is about 60 % of "the rest" on the PC; mic_fast alone takes away two thirds of it.
+- Timing every call costs nothing visible on the PC; on the Vita each clock read is a system call, hence the
+  one-in-16 sampling (bench/cfg/03 checks what timing every call costs there).
+- The Vita runs: below.
+
+### 2026-12-10, Vita, ph_bench: the ARM7 and upstream's speed-ups
+
+Same scene as the first Vita run, 1800 frames each, bench/cfg/01..11 (logs kept locally, not in the repo).
+
+| run | settings | wall | emulation | render | the rest | of it ARM7 | all else | frames/s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 01 | melonDS's behaviour | 144.6 | 134.3 | 43.0 | 91.3 | | | 6.9 |
+| 02 | ARM7 timer, 1 call in 16 | 146.6 | 135.9 | 43.3 | 92.7 | 57.4 | 35.3 | 6.8 |
+| 03 | ARM7 timer, every call | 159.9 | 149.6 | 43.1 | 106.5 | 56.4 | 50.2 | 6.3 |
+| 04 | mic_fast | 106.7 | 96.2 | 42.1 | 54.1 | 20.8 | 33.2 | 9.4 |
+| 05 | spi_instant | 133.9 | 123.1 | 43.0 | 80.1 | 45.6 | 34.5 | 7.5 |
+| 06 | rtc_batch=64 | 145.2 | 134.9 | 43.1 | 91.8 | 57.0 | 34.8 | 6.9 |
+| 07 | spu_batch=32 | 144.3 | 133.9 | 43.0 | 90.9 | 57.1 | 33.8 | 6.9 |
+| 08 | sync_cycles=256 | 140.4 | 130.3 | 43.0 | 87.2 | 55.2 | 32.1 | 7.1 |
+| 09 | cpu_speed=1 | 145.5 | 134.6 | 43.3 | 91.3 | 57.9 | 33.4 | 6.9 |
+| 10 | mic_fast, spi_instant, both batches, sync 256 | 95.7 | 85.2 | 41.9 | 43.3 | 14.5 | 28.7 | 10.4 |
+| 11 | as 10, no timer | 96.1 | 84.9 | 42.0 | 42.9 | | | 10.4 |
+
+- The ARM7 interpreter was 57 ms a frame, 62 % of "the rest". mic_fast takes 36 ms of it, spi_instant 11 ms,
+  sync_cycles=256 2-4 ms; the batches nothing measurable. All together: 6.9 to 10.4 frames/s.
+- The one-in-16 sampling costs 1.6 ms and agrees with timing every call (57.4 against 56.4 ms); every call costs 15 ms.
+- cpu_speed=1 leaves the mean as it is (it moves ARM9 work between frames: lighter heavy frames, heavier light ones).
+- Exactly one frame in three is heavy: in run 11, 22 ms of "the rest" on two frames, 86 ms on the third. The extra
+  ~64 ms sits in "all else" (recompiled ARM9, melonDS's geometry engine, timers, DMA): not split yet.
+- Wall minus emulation is about 10 ms on every frame on the Vita (nothing on the PC): time spent outside the runtime's
+  emulation timer, not found yet.
+
+## Upstream policy
+
+`upstream/phantom-tracks` stays an unmodified submodule. Changes the Vita needs before upstream accepts them (or that
+upstream will not take) live here as patches applied at configure time, the way upstream patches melonDS. Each one
+is a candidate pull request. Upstream moves fast: bump the pin on purpose, not on every commit.
 
 ## Open questions
 
-- How does upstream build the game module on Android (on-device TinyCC/clang)? We need the cross-compiled equivalent.
-- Which melonDS patches does upstream rely on, and do they assume a 64-bit host?
-- Can melonDS's software renderer keep up with its threaded mode on the Vita's three usable cores?
+- Is `SceFiber` fast enough for the guest thread switches `nitro.cpp` makes?
+- Which melonDS patches does upstream rely on outside the GL renderers, and do they assume a 64-bit host?
+- How much of DSVita's ARM7 HLE depends on its own core, and what does it take to drive melonDS's SPU and IPC from it?
+- Do the gaps DSVita lists (fog, scanline rendering) matter to PH?
+- Can melonDS's software renderer run threaded on the Vita's three usable cores, and how much does that buy?
+
+## Local setup
+
+- ROM: `source/zelda-ph.nds`, USA, SHA-1 `4c8f52dd719918bbcd46e73a8bae8628139c1b85` (the one upstream expects).
+  `source/` is git-ignored.

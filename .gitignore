@@ -9,3 +9,14 @@
 *.nds
 /rom/
 /data/
+/source/
+
+# Upstream build tooling writes next to the submodule
+/upstream/logs/
+/upstream/tools-cache/
+
+# Logs and crash dumps from the Vita (they hold game memory)
+/logs/
+
+# Python bytecode
+__pycache__/
