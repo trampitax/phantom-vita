@@ -122,11 +122,9 @@ bool init_gl() {
     // Memory: the game's heap is newlib's (already reserved); vitaGL gets its own pools, kept small. Its circular
     // pool (per-frame vertex and uniform data; 32 MiB by default) needs little here.
     vglSetCircularPoolSize(2 * 1024 * 1024);
-    if (!vglInitWithCustomSizes(0, kW, kH, 8 * 1024 * 1024, 24 * 1024 * 1024, 1024 * 1024, 0,
-                                SCE_GXM_MULTISAMPLE_NONE)) {
-        std::fprintf(stderr, "present: vglInit failed\n");
-        return false;
-    }
+    // (Its result is no success flag: it is true only when the size asked for is beyond the display's, false at
+    // 960x544. Taken for a failure, it left vitaGL's start-up logo spinning: run 17.)
+    vglInitWithCustomSizes(0, kW, kH, 8 * 1024 * 1024, 24 * 1024 * 1024, 1024 * 1024, 0, SCE_GXM_MULTISAMPLE_NONE);
     const GLuint vs = shader(GL_VERTEX_SHADER, kVertex);
     g_prog_rgba = program(vs, kFragmentRgba);
     g_prog_bgra = program(vs, kFragmentBgra);
@@ -147,8 +145,14 @@ bool init_gl() {
 
 int thread_main(SceSize, void*) {
     if (!init_gl()) {
+        // vitaGL owns the display now (its logo spins until a first frame): a red screen says it failed, the log why.
         g_failed = true;
-        return 0;
+        for (;;) {
+            glClearColor(0.6f, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            vglSwapBuffers(GL_FALSE);
+            sceKernelDelayThread(100 * 1000);
+        }
     }
     g_up = true;
     bool have_frame = false;
