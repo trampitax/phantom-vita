@@ -249,6 +249,42 @@ the Vita, not from vitaGL: the emulation thread composes 3D lines the 3D thread 
 colour), now and then. Suspect: a frame on which GetLine does not wait (GPU3D.AbortFrame) leaves the scanline count
 ahead. Not fixed: in GPU step 2 the 2D composes on the GPU from the whole finished 3D frame, without that count.
 
+## GPU step 2: the 2D on the GPU (design, 2026-12-11)
+
+Goal: melonDS's software 2D (42 ms a frame on the Vita) no longer runs; the GPU composes both screens. Expected:
+~88 to ~48 ms a frame, about 20 emulated frames/s, once all of it is on the GPU (not before: a half-done 2D still
+costs the CPU its 42 ms).
+
+How it plugs in, without changing upstream:
+- **Our own melonDS renderer** (a `melonDS::Renderer` subclass, in this repo). The runtime installs its software
+  renderer with `GPU::SetRenderer`; the link wraps that call (as the probes do) and installs ours instead.
+- **Per scanline, ours only records** the 2D state each engine draws that line with (`GPU2D::Unit`: DISPCNT, BG
+  control and scroll, the affine reference points as they advance, windows, mosaic, blending, master brightness).
+  A few hundred bytes a line; no pixel work.
+- **At the end of the frame** it takes what the GPU needs: the flattened VRAM melonDS already keeps per region
+  (`MakeVRAMFlat_*Coherent`, as its OpenGL renderer does: BG A 512 KiB, OBJ A 256 KiB, BG B and OBJ B 128 KiB,
+  the extended palettes), the palettes and OAM, the 192 line records, and the finished 3D frame (the software 3D
+  stays, threaded: read whole, which also ends the blue band of runs 17 and 17.2). The present thread uploads them
+  in place and draws.
+- **Display capture** (the game copying the screen into VRAM) needs the pixels on the CPU: a frame with capture on is
+  drawn by melonDS's software renderer as today (ours keeps one inside and hands it the frame). The bench's scene
+  never captures (fps probe: 0 captures in 60 frames).
+- **The GPU side**, per screen, in passes as DSVita's renderer does: sprites into an off-screen buffer (with their
+  priority and window bits), then one full-screen pass composing the four BG layers (text, affine, extended,
+  bitmap), the sprites, the 3D, windows, blending and master brightness. Line ranges with the same state are drawn
+  with one quad.
+- **Shaders written once**, in a subset shared by Cg (vitaGL on the Vita) and GLSL ES 3.00 (the PC), through a few
+  macros, so the two cannot drift apart.
+- **Checked on the PC first**: the bench runs both renderers on the same frames (EGL, no window, OpenGL ES 3) and
+  compares every pixel with melonDS's; only when the scene matches does a Vita build follow.
+
+Order: (1) the renderer in place, recording, still drawing through melonDS's (no change on screen; measures the
+recording); (2) the PC harness and the comparison; (3) BG text layers, then sprites, affine and extended layers,
+windows, blending, brightness, 3D; (4) the Vita build.
+
+DSVita (GPL-3.0) is the reference for the GPU passes and their Cg; the code here is written for melonDS's state and
+this runtime, with DSVita credited where its approach is followed.
+
 ## Upstream policy
 
 `upstream/phantom-tracks` stays an unmodified submodule. Changes the Vita needs before upstream accepts them (or that
