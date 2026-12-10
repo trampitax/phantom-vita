@@ -33,11 +33,18 @@ std::atomic<bool>* g_panel_dirty = nullptr;
 // ---- what it did ----
 std::atomic<uint32_t> g_frames{0}, g_dropped{0};
 uint32_t g_passes = 0, g_presents = 0, g_panel_uploads = 0;
-uint64_t g_upload_us = 0, g_draw_us = 0, g_swap_us = 0;
+uint64_t g_wait_us = 0, g_upload_us = 0, g_draw_us = 0, g_swap_us = 0;
+bool g_direct = false;  // the textures are written in place (linear, as checked at start)
 std::atomic<bool> g_failed{false}, g_up{false};
 
 // ---- GL ----
 GLuint g_tex_panel = 0, g_tex_top = 0, g_tex_bottom = 0;
+// Each texture's memory, when it can be written in place: its rows `stride` bytes apart.
+struct Direct {
+    uint8_t* data = nullptr;
+    unsigned stride = 0;
+};
+Direct g_dir_panel, g_dir_top, g_dir_bottom;
 GLuint g_prog_rgba = 0, g_prog_bgra = 0;
 
 // Cg, compiled on the console (vitaGL with libshacccg.suprx, as DSVita needs too). vitaGL takes Cg only as
@@ -107,6 +114,27 @@ GLuint texture(int w, int h) {
     return t;
 }
 
+// The bound texture's memory, if its layout is linear (so that rows can be copied in as they are).
+Direct direct(int w) {
+    Direct d;
+    const SceGxmTexture* g = vglGetGxmTexture(GL_TEXTURE_2D);
+    if (!g) return d;
+    const SceGxmTextureType type = sceGxmTextureGetType(g);
+    if (type == SCE_GXM_TEXTURE_LINEAR) d.stride = unsigned((w + 7) & ~7) * 4;
+    else if (type == SCE_GXM_TEXTURE_LINEAR_STRIDED) d.stride = sceGxmTextureGetStride(g);
+    else {
+        std::fprintf(stderr, "present: texture layout 0x%08x, not linear: uploads through glTexSubImage2D\n",
+                     unsigned(type));
+        return d;
+    }
+    d.data = static_cast<uint8_t*>(sceGxmTextureGetData(g));
+    return d;
+}
+
+void put(const Direct& d, const uint32_t* src, int w, int h) {
+    for (int y = 0; y < h; y++) std::memcpy(d.data + size_t(y) * d.stride, src + size_t(y) * w, size_t(w) * 4);
+}
+
 // A textured rectangle, in screen pixels.
 void quad(GLuint prog, GLuint tex, int x, int y, int w, int h) {
     const float x0 = 2.0f * x / kW - 1.0f, x1 = 2.0f * (x + w) / kW - 1.0f;
@@ -138,8 +166,14 @@ bool init_gl() {
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     g_tex_panel = texture(kW, kH);
+    g_dir_panel = direct(kW);
     g_tex_top = texture(kDsW, kDsH);
+    g_dir_top = direct(kDsW);
     g_tex_bottom = texture(kDsW, kDsH);
+    g_dir_bottom = direct(kDsW);
+    g_direct = g_dir_panel.data && g_dir_top.data && g_dir_bottom.data;
+    std::fprintf(stderr, "present: textures written %s (strides %u, %u)\n", g_direct ? "in place" : "by glTexSubImage2D",
+                 g_dir_panel.stride, g_dir_top.stride);
     glViewport(0, 0, kW, kH);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
@@ -165,20 +199,36 @@ int thread_main(SceSize, void*) {
     for (;;) {
         SceUInt timeout = 100 * 1000;  // (the panel is redrawn at least ten times a second)
         sceKernelWaitSema(g_ready, 1, &timeout);
+        // The GPU may still be drawing the last pass from these textures: they are rewritten only once it is done.
+        // (Written while it drew, they showed a band of another picture now and then: run 17, a blue band on the
+        // bottom screen.)
+        const uint64_t tw = now_us();
+        const bool new_frame = g_middle.load() & kFresh;
+        const bool new_panel = g_panel_dirty->exchange(false);
+        if (new_frame || new_panel) glFinish();
         const uint64_t t0 = now_us();
-        if (g_middle.load() & kFresh) {
+        if (new_frame) {
             g_read = g_middle.exchange(g_read) & 3;
             const Slot& s = g_slots[g_read];
-            glBindTexture(GL_TEXTURE_2D, g_tex_top);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kDsW, kDsH, GL_RGBA, GL_UNSIGNED_BYTE, s.top);
-            glBindTexture(GL_TEXTURE_2D, g_tex_bottom);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kDsW, kDsH, GL_RGBA, GL_UNSIGNED_BYTE, s.bottom);
+            if (g_direct) {
+                put(g_dir_top, s.top, kDsW, kDsH);
+                put(g_dir_bottom, s.bottom, kDsW, kDsH);
+            } else {
+                glBindTexture(GL_TEXTURE_2D, g_tex_top);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kDsW, kDsH, GL_RGBA, GL_UNSIGNED_BYTE, s.top);
+                glBindTexture(GL_TEXTURE_2D, g_tex_bottom);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kDsW, kDsH, GL_RGBA, GL_UNSIGNED_BYTE, s.bottom);
+            }
             have_frame = true;
             g_presents++;
         }
-        if (g_panel_dirty->exchange(false)) {
-            glBindTexture(GL_TEXTURE_2D, g_tex_panel);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, g_panel);
+        if (new_panel) {
+            if (g_direct) {
+                put(g_dir_panel, g_panel, kW, kH);
+            } else {
+                glBindTexture(GL_TEXTURE_2D, g_tex_panel);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, g_panel);
+            }
             g_panel_uploads++;
         }
         const uint64_t t1 = now_us();
@@ -191,6 +241,7 @@ int thread_main(SceSize, void*) {
         const uint64_t t2 = now_us();
         vglSwapBuffers(GL_FALSE);
         const uint64_t t3 = now_us();
+        g_wait_us += t0 - tw;
         g_upload_us += t1 - t0;
         g_draw_us += t2 - t1;
         g_swap_us += t3 - t2;
@@ -228,15 +279,16 @@ void frame(const uint32_t* top, const uint32_t* bottom) {
 }
 
 std::string report() {
-    char buf[320];
+    char buf[400];
     if (!g_up) return "display: vitaGL failed to start (see the log)\n";
     const double n = g_passes ? double(g_passes) : 1.0;
     std::snprintf(buf, sizeof buf,
                   "display: vitaGL, own thread: %u frames handed over, %u shown, %u replaced before shown; "
                   "%u passes, %u panel uploads\n"
-                  "display: per pass, ms: upload %.2f, draw %.2f, swap %.2f\n",
+                  "display: per pass, ms: waiting for the GPU %.2f, upload %.2f, draw %.2f, swap %.2f (textures %s)\n",
                   unsigned(g_frames.load()), g_presents, unsigned(g_dropped.load()), g_passes, g_panel_uploads,
-                  g_upload_us / n / 1000.0, g_draw_us / n / 1000.0, g_swap_us / n / 1000.0);
+                  g_wait_us / n / 1000.0, g_upload_us / n / 1000.0, g_draw_us / n / 1000.0, g_swap_us / n / 1000.0,
+                  g_direct ? "written in place" : "glTexSubImage2D");
     return buf;
 }
 

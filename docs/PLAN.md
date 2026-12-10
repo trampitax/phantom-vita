@@ -230,6 +230,18 @@ frame the geometry engine is 24.2 ms, the ARM9 I/O 12.0 ms and the recompiled AR
 on light frames); timers 2-2.5 ms a frame. The game's tick is then about 60 ms of geometry, I/O and game code
 together, as before, with more of it in the game code and the runtime's memory access than the first split said.
 
+### 2026-12-11, Vita, GPU step 1: the display through vitaGL
+
+Runs 17 (vitaGL) and 18 (framebuffer), same scene, nothing timed: 11.1 and 11.3 frames/s. Through vitaGL every frame
+reaches the screen (1800 of 1800); the emulation thread pays 1.4 ms a frame for it (the copy into the triple buffer:
+0.9 ms more than the framebuffer's blit of one frame in 15), emulation 0.8 ms more (the present thread's memory
+traffic). The present thread spent 6.2 ms a pass uploading with glTexSubImage2D, and a band of another picture showed
+now and then on the bottom screen: the textures were rewritten while the GPU still drew from them. Since then the
+thread waits for the GPU (glFinish) before writing, and writes the textures in place (linear layout, a row copy).
+
+Getting there: vglInit's result is no success flag (false at 960x544), and Cg shaders must be created as
+GL_CG_*_SHADER_EXT (as GL_*_SHADER vitaGL reads them as GLSL and compiles them at link time, which crashed).
+
 ## Upstream policy
 
 `upstream/phantom-tracks` stays an unmodified submodule. Changes the Vita needs before upstream accepts them (or that
