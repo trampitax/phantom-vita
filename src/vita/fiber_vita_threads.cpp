@@ -19,6 +19,11 @@
 
 #include "fiber.hpp"
 
+// Guest thread switches so far (the bench reads and resets it: src/bench/probes.cpp).
+extern "C" {
+unsigned ntr_vita_fiber_switches = 0;
+}
+
 namespace ntr {
 
 struct Fiber {
@@ -79,6 +84,7 @@ Fiber* fiber_create(std::size_t stack_size, FiberEntry entry, void* arg) {
 
 void fiber_switch(Fiber* from, Fiber* to) {
     if (from == to) return;
+    ntr_vita_fiber_switches++;
     check(sceKernelSignalSema(to->sema, 1), "sceKernelSignalSema");
     wait_turn(from);
 }

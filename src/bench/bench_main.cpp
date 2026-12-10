@@ -8,9 +8,11 @@
 //
 // Settings (bench.cfg lines on the Vita, --set on the desktop), all key=integer:
 //   threaded 1, cpu_speed 4, frames 1800, watchdog 60 (seconds without progress before aborting for a dump);
-//   upstream's speed-ups, off by default as there: mic_fast 0|1, spi_instant 0|1, rtc_batch 1..64, spu_batch 1..32,
-//   sync_cycles 16..4096 (64: melonDS's value);
-//   arm7_timing 0 (off) or N: time the ARM7 interpreter, one call in N (see arm7_timer.hpp).
+//   upstream's speed-ups, here on by default (upstream: off; melonDS's behaviour is mic_fast=0 spi_instant=0
+//   rtc_batch=1 spu_batch=1 sync_cycles=64): mic_fast 1, spi_instant 1, rtc_batch 64 (1..64), spu_batch 32 (1..32),
+//   sync_cycles 256 (16..4096); the Vita runs of 2026-12-10 (docs/PLAN.md) chose them;
+//   timing 0 (off) or N: time where the frame goes (probes.hpp), one call in N (arm7_timing: the same, its old name);
+//   fps_probe 0|1: upstream's log of how often the game makes a new 3D frame and how busy the ARM9 is.
 //
 // On the Vita the paths are fixed, under ux0:data/phantom-vita/: rom.nds, bench.state (optional), bench.txt (optional
 // script), azee.sav (optional) and bench.cfg (optional). Each run writes bench-NN-result.txt (summary, with the
@@ -38,7 +40,7 @@
 #include "ntr/rom.hpp"
 #include "ntr/runtime.hpp"
 #include "ph_hooks.hpp"
-#include "arm7_timer.hpp"
+#include "probes.hpp"
 #include "ph_temple.hpp"
 #include "ui.hpp"
 
@@ -82,9 +84,10 @@ struct Args {
     bool threaded = true;
     int watchdog_s = 60;  // abort (and so get a crash dump of every thread) after this long without progress; 0: off
     // upstream's speed-ups (RuntimeOptions; their defaults are melonDS's behaviour)
-    bool mic_fast = false, spi_instant = false;
-    int rtc_batch = 1, spu_batch = 1, sync_cycles = 64;
-    int arm7_timing = 0;  // 0: off; N: time one ARM7 call in N
+    bool mic_fast = true, spi_instant = true;
+    int rtc_batch = 64, spu_batch = 32, sync_cycles = 256;
+    int timing = 0;  // 0: off; N: time one call in N (probes.hpp)
+    bool fps_probe = false;  // upstream's probe: how often the game makes a new 3D frame (in the log)
 
     // One key=value setting; false if the key is unknown.
     bool set(const std::string& kv) {
@@ -102,7 +105,8 @@ struct Args {
         else if (k == "rtc_batch") rtc_batch = v;
         else if (k == "spu_batch") spu_batch = v;
         else if (k == "sync_cycles") sync_cycles = v;
-        else if (k == "arm7_timing") arm7_timing = v;
+        else if (k == "timing" || k == "arm7_timing") timing = v;
+        else if (k == "fps_probe") fps_probe = v != 0;
         else return false;
         return true;
     }
@@ -112,9 +116,9 @@ struct Args {
         char buf[320];
         std::snprintf(buf, sizeof buf,
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
-                      "spu_batch=%d sync_cycles=%d arm7_timing=%d\n",
+                      "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
-                      sync_cycles, arm7_timing);
+                      sync_cycles, timing, fps_probe);
         return buf;
     }
 };
@@ -244,9 +248,15 @@ public:
 
     bool on_frame(const ntr::Frame& f) override {
         const double t = now_ms();
+        // This call's own time, which the next frame's wall time includes (however it returns).
+        struct HostTime {
+            double t0, &out;
+            ~HostTime() { out = now_ms() - t0; }
+        } host_time{t, last_host_ms_};
+        const double host_ms = last_host_ms_;
         boot_frames_++;
         g_last_progress_ms = mono_ms();
-        const bench::Arm7Frame arm7 = bench::arm7_take();  // (during the boot: thrown away)
+        const bench::Probes pr = bench::probes_take();  // (during the boot: thrown away)
         if (!measuring_) {
             if (boot_frames_ % 15 == 0) ui::screens(f.top, f.bottom), ui::keep_awake();
             if (!state_.empty() && !state_requested_) {
@@ -260,7 +270,9 @@ public:
                 boot_ms_ = t - created_ms_;
                 start_ms_ = t;
                 if (!args_.csv.empty() && (csv_ = std::fopen(args_.csv.string().c_str(), "w")))
-                    std::fputs("frame,wall_ms,emulation_ms,render_ms,arm7_ms,arm7_calls\n", csv_);
+                    std::fputs("frame,wall_ms,emulation_ms,render_ms,host_ms,arm7_ms,geometry_ms,timers_ms,dma_ms,"
+                               "scheduler_ms,arm9_io_ms,wait3d_ms,arm7_calls,fiber_switches\n",
+                               csv_);
                 last_ms_ = t;
                 std::fprintf(stderr, "bench: measuring from boot frame %llu\n", (unsigned long long)boot_frames_);
                 phase("Measuring");
@@ -272,8 +284,11 @@ public:
         emu_.v.push_back(f.emu_ms);
         render_.v.push_back(f.render_ms);
         wall_.v.push_back(t - last_ms_);
-        arm7_.v.push_back(arm7.ms);
-        arm7_calls_.v.push_back(double(arm7.calls));
+        host_.v.push_back(host_ms);
+        for (int i = 0; i < bench::kParts; i++) part_[i].v.push_back(pr.ms[i]);
+        wait3d_.v.push_back(pr.wait3d_ms);
+        arm7_calls_.v.push_back(double(pr.calls[bench::kArm7]));
+        switches_.v.push_back(double(pr.fiber_switches));
         last_ms_ = t;
         frame_++;
         // The progress display, every 15 frames (a few hundred microseconds on the Vita: outside the emulation time).
@@ -288,8 +303,10 @@ public:
             ui::screens(f.top, f.bottom);
         }
         if (csv_)
-            std::fprintf(csv_, "%llu,%.3f,%.3f,%.3f,%.3f,%lu\n", (unsigned long long)frame_, wall_.v.back(), f.emu_ms,
-                         f.render_ms, arm7.ms, (unsigned long)arm7.calls);
+            std::fprintf(csv_, "%llu,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%lu,%lu\n",
+                         (unsigned long long)frame_, wall_.v.back(), f.emu_ms, f.render_ms, host_ms, pr.ms[0], pr.ms[1],
+                         pr.ms[2], pr.ms[3], pr.ms[4], pr.ms[5], pr.wait3d_ms, (unsigned long)pr.calls[bench::kArm7],
+                         (unsigned long)pr.fiber_switches);
 
         uint32_t held = 0;
         bool touching = false;
@@ -340,14 +357,37 @@ public:
         Stats game;
         for (size_t i = 0; i < emu_.v.size(); i++) game.v.push_back(emu_.v[i] - render_.v[i]);
         line("  the rest", game);
-        if (args_.arm7_timing > 0) {
-            Stats other;
-            for (size_t i = 0; i < emu_.v.size(); i++) other.v.push_back(game.v[i] - arm7_.v[i]);
-            line("    ARM7", arm7_);
-            line("    all else", other);
-            std::snprintf(buf, sizeof buf, "ARM7 calls per frame: mean %.0f, p50 %.0f, max %.0f (one in %d timed)\n",
-                          arm7_calls_.mean(), arm7_calls_.pct(0.5), arm7_calls_.max(), args_.arm7_timing);
+        Stats outside;
+        for (size_t i = 0; i < wall_.v.size(); i++) outside.v.push_back(wall_.v[i] - emu_.v[i] - host_.v[i]);
+        line("  bench host", host_);
+        line("  other outside", outside);
+        if (args_.timing > 0) {
+            // The scheduler's time includes the 2D rendering (scanline events): the render column comes out of it.
+            r += "emulation, by part (one call in " + std::to_string(args_.timing) + " timed):\n";
+            Stats sched, arm9;
+            for (size_t i = 0; i < emu_.v.size(); i++) {
+                sched.v.push_back(part_[bench::kSystem].v[i] - render_.v[i]);
+                double parts = 0;  // (the scheduler's part holds the render's)
+                for (int p = 0; p < bench::kParts; p++) parts += part_[p].v[i];
+                arm9.v.push_back(emu_.v[i] - parts);
+            }
+            line("  render", render_);
+#ifdef __vita__
+            line("    waiting 3D", wait3d_);
+#endif
+            for (int p = 0; p < bench::kParts; p++) {
+                const std::string name = std::string("  ") + (p == bench::kSystem ? "scheduler" : bench::kPartNames[p]);
+                line(name.c_str(), p == bench::kSystem ? sched : part_[p]);
+            }
+            line("  ARM9+runtime", arm9);
+            std::snprintf(buf, sizeof buf, "ARM7 slices per frame: mean %.0f, p50 %.0f, max %.0f\n", arm7_calls_.mean(),
+                          arm7_calls_.pct(0.5), arm7_calls_.max());
             r += buf;
+#ifdef __vita__
+            std::snprintf(buf, sizeof buf, "guest thread switches per frame: mean %.1f, p50 %.0f, max %.0f\n",
+                          switches_.mean(), switches_.pct(0.5), switches_.max());
+            r += buf;
+#endif
         }
         return r;
     }
@@ -364,7 +404,8 @@ private:
     uint32_t held_ = 0;
     double created_ms_ = now_ms(), boot_ms_ = 0, start_ms_ = 0, last_ms_ = 0;
     std::FILE* csv_ = nullptr;
-    Stats emu_, render_, wall_, arm7_, arm7_calls_;
+    double last_host_ms_ = 0;
+    Stats emu_, render_, wall_, host_, part_[bench::kParts], wait3d_, arm7_calls_, switches_;
 };
 
 struct RunCtx {
@@ -428,8 +469,9 @@ void* bench_thread(void* p) {
     opt.rtc_batch = a.rtc_batch;
     opt.spu_batch = a.spu_batch;
     opt.sync_cycles = a.sync_cycles;
+    opt.fps_probe = a.fps_probe;
     ntr::set_render_timing(true);
-    bench::arm7_timing(a.arm7_timing);
+    bench::probes_timing(a.timing);
 
     phase("Creating the runtime");
     BenchHost host(a, std::move(script), std::move(state));

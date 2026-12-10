@@ -184,6 +184,18 @@ Same scene as the first Vita run, 1800 frames each, bench/cfg/01..11 (logs kept 
 - Wall minus emulation is about 10 ms on every frame on the Vita (nothing on the PC): time spent outside the runtime's
   emulation timer, not found yet.
 
+### 2026-12-10, PC: the game's own frame rate
+
+Upstream's probe (`fps_probe=1` in the bench) on the same scene: the game makes a new 3D frame on one VBlank in three,
+every time (20 frames/s on the DS), and the ARM9 only works on that frame (busy 1-2 tenths of it at 4x, halted the
+rest). Upstream's notes say both games draw their 3D at 30 frames/s, with some scenes at 20 (docs/ENGINE-PLAN.md
+39a, games/ph/docs/WISHLIST.md). No published measurement was found. So:
+
+- The DS shows 59.8 frames/s, of which one in three (here) or two (30-frame scenes) is a new picture. Full speed is
+  59.8 emulated frames a second; the picture then changes 20 or 30 times a second, as on the DS.
+- The bench's frames/s are emulated DS frames: 10.4 is 17 % of full speed, 3.5 new pictures a second in this scene.
+- The heavy frame in three on the Vita is the game's own work: its ARM9 code, the geometry it sends, the I/O.
+
 ## Upstream policy
 
 `upstream/phantom-tracks` stays an unmodified submodule. Changes the Vita needs before upstream accepts them (or that

@@ -8,10 +8,16 @@
 //
 // The linker swaps these in for upstream's (-Wl,--wrap=<symbol>, CMakeLists.txt): every call from melonDS reaches the
 // __wrap_ function; upstream's own stay in the program, unused.
+//
+// The bench also learns here how long the emulation waits for melonDS's 3D render thread (bench_vita_wait3d_take):
+// every semaphore wait made by any thread but that one, which is the one thread melonDS starts (Thread_Create).
+#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 
 namespace {
 
@@ -21,6 +27,10 @@ struct Sema {
 struct Mutex {
     SceUID id;
 };
+
+bool g_wait_timing = false;
+SceUID g_render_thread = -1;
+uint64_t g_wait_us = 0;
 
 [[noreturn]] void fail(const char* what, int r) {
     std::fprintf(stderr, "melon_sync_vita: %s failed: 0x%08x\n", what, unsigned(r));
@@ -50,8 +60,11 @@ void __wrap__ZN7melonDS8Platform15Semaphore_ResetEPNS0_9SemaphoreE(void* s) {
 }
 
 void __wrap__ZN7melonDS8Platform14Semaphore_WaitEPNS0_9SemaphoreE(void* s) {
+    const bool timed = g_wait_timing && sceKernelGetThreadId() != g_render_thread;
+    const uint64_t t0 = timed ? sceKernelGetProcessTimeWide() : 0;
     const int r = sceKernelWaitSema(static_cast<Sema*>(s)->id, 1, nullptr);
     if (r < 0) fail("sceKernelWaitSema", r);
+    if (timed) g_wait_us += sceKernelGetProcessTimeWide() - t0;
 }
 
 bool __wrap__ZN7melonDS8Platform17Semaphore_TryWaitEPNS0_9SemaphoreEi(void* s, int timeout_ms) {
@@ -91,4 +104,29 @@ bool __wrap__ZN7melonDS8Platform13Mutex_TryLockEPNS0_5MutexE(void* m) {
     return sceKernelTryLockMutex(static_cast<Mutex*>(m)->id, 1) >= 0;
 }
 
+void bench_vita_wait3d_timing(bool on) { g_wait_timing = on; }
+
+double bench_vita_wait3d_take() {
+    const double ms = double(g_wait_us) / 1000.0;
+    g_wait_us = 0;
+    return ms;
+}
+
 }  // extern "C"
+
+namespace melonDS::Platform {
+struct Thread;
+}
+
+// melonDS starts one thread, the software 3D renderer's: note which it is, so that its own waits (for work) are not
+// counted as the emulation waiting for it.
+extern "C" melonDS::Platform::Thread* __real__ZN7melonDS8Platform13Thread_CreateESt8functionIFvvEE(
+    std::function<void()> func);
+
+extern "C" melonDS::Platform::Thread* __wrap__ZN7melonDS8Platform13Thread_CreateESt8functionIFvvEE(
+    std::function<void()> func) {
+    return __real__ZN7melonDS8Platform13Thread_CreateESt8functionIFvvEE([f = std::move(func)] {
+        g_render_thread = sceKernelGetThreadId();
+        f();
+    });
+}

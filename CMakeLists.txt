@@ -69,7 +69,7 @@ add_custom_command(
   VERBATIM)
 
 add_executable(ph_bench
-  src/bench/bench_main.cpp src/bench/arm7_timer.cpp
+  src/bench/bench_main.cpp src/bench/probes.cpp
   ${PH_SRC}/ph_game.cpp ${PH_SRC}/ph_hooks.cpp ${PH_SRC}/ph_pad_hooks.cpp ${PH_SRC}/ph_text.cpp
   ${PH_SRC}/ph_warp.cpp ${PH_SRC}/ph_temple.cpp ${PH_HD_FONT_SRC})
 target_include_directories(ph_bench PRIVATE src/bench ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
@@ -77,8 +77,25 @@ target_compile_options(ph_bench PRIVATE -O2)
 # The runtime and melonDS call each other: listed twice for linkers that search each archive once ($<LINK_GROUP:RESCAN>
 # is not offered for the Vita platform).
 target_link_libraries(ph_bench PRIVATE ph_game ntr_runtime melonds_core ntr_runtime melonds_core ntr_common)
-# The ARM7 timer (src/bench/arm7_timer.cpp) wraps melonDS's ARM7 interpreter as the runtime's scheduler calls it.
-target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS5ARMv47ExecuteILNS_14CPUExecuteModeE0EEEvv")
+# (NDS::RunSystem takes a u64: unsigned long on 64-bit Linux, unsigned long long elsewhere.)
+if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT WIN32)
+  set(PROBE_RUN_SYSTEM _ZN7melonDS3NDS9RunSystemEm)
+else()
+  set(PROBE_RUN_SYSTEM _ZN7melonDS3NDS9RunSystemEy)
+endif()
+# The probes (src/bench/probes.cpp) wrap the melonDS functions the runtime calls, to time each part of a frame.
+foreach(sym
+    _ZN7melonDS5ARMv47ExecuteILNS_14CPUExecuteModeE0EEEvv
+    _ZN7melonDS5GPU3D3RunEv
+    _ZN7melonDS3NDS9RunTimersEj
+    _ZN7melonDS3DMA3RunEv
+    ${PROBE_RUN_SYSTEM}
+    _ZN7melonDS3NDS9ARM9Read8Ej _ZN7melonDS3NDS10ARM9Read16Ej _ZN7melonDS3NDS10ARM9Read32Ej
+    _ZN7melonDS3NDS10ARM9Write8Ejh _ZN7melonDS3NDS11ARM9Write16Ejt _ZN7melonDS3NDS11ARM9Write32Ejj
+    _ZN7melonDS3NDS11ARM9IORead8Ej _ZN7melonDS3NDS12ARM9IORead16Ej _ZN7melonDS3NDS12ARM9IORead32Ej
+    _ZN7melonDS3NDS12ARM9IOWrite8Ejh _ZN7melonDS3NDS13ARM9IOWrite16Ejt _ZN7melonDS3NDS13ARM9IOWrite32Ejj)
+  target_link_options(ph_bench PRIVATE "-Wl,--wrap=${sym}")
+endforeach()
 
 if(VITA)
   include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
@@ -96,6 +113,7 @@ if(VITA)
       _ZN7melonDS8Platform10Mutex_LockEPNS0_5MutexE
       _ZN7melonDS8Platform12Mutex_UnlockEPNS0_5MutexE
       _ZN7melonDS8Platform13Mutex_TryLockEPNS0_5MutexE
+      _ZN7melonDS8Platform13Thread_CreateESt8functionIFvvEE
       )
     target_link_options(ph_bench PRIVATE "-Wl,--wrap=${sym}")
   endforeach()

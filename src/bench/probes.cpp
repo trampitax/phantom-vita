@@ -1,0 +1,157 @@
+// The probes: link-time wrappers around melonDS functions, each timing its part (see probes.hpp).
+#include "probes.hpp"
+
+#include <cstdint>
+
+#ifdef __vita__
+#include <psp2/kernel/processmgr.h>
+extern "C" {
+extern unsigned ntr_vita_fiber_switches;  // (src/vita/fiber_vita_threads.cpp)
+void bench_vita_wait3d_timing(bool on);   // (src/vita/melon_sync_vita.cpp)
+double bench_vita_wait3d_take();
+}
+#else
+#include <chrono>
+#endif
+
+namespace bench {
+const char* const kPartNames[kParts] = {"ARM7", "geometry", "timers", "DMA", "scheduler", "ARM9 I/O"};
+}
+
+namespace {
+
+using bench::kParts;
+
+// A clock in 1/16 microseconds. (The Vita's process clock counts whole microseconds: a short call often reads 0 or
+// 1, but the reading's phase is random, so the sum over thousands of calls is right on average.)
+inline uint64_t now_x16() {
+#ifdef __vita__
+    return uint64_t(sceKernelGetProcessTimeWide()) * 16u;
+#else
+    using namespace std::chrono;
+    return uint64_t(duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count()) * 16u / 1000u;
+#endif
+}
+
+uint32_t g_every = 0;  // 0: off
+uint32_t g_countdown[kParts] = {};
+uint32_t g_calls[kParts] = {};
+uint64_t g_est_x16[kParts] = {};  // estimated time (sampled time x g_every), 1/16 us
+
+// The wrapped calls in progress: depth counts them all; while an outermost call is being timed (timing), each level
+// keeps its start and the time of the calls made inside it.
+struct Level {
+    uint64_t t0, inner;
+    int part;
+};
+Level g_stack[16];
+int g_depth = 0;
+bool g_timing = false;
+
+// Before the call: true if it is timed (then leave() must be given the same answer).
+inline bool enter(int part) {
+    if (g_every == 0) return false;
+    if (g_depth == 0) {
+        g_calls[part]++;
+        if (g_countdown[part]-- != 0) {
+            g_depth++;
+            return false;
+        }
+        g_countdown[part] = g_every - 1;
+        g_timing = true;
+    } else if (!g_timing || g_depth >= 16) {
+        g_depth++;
+        return false;
+    }
+    g_stack[g_depth++] = {now_x16(), 0, part};
+    return true;
+}
+
+inline void leave(bool timed) {
+    if (g_every == 0 && g_depth == 0) return;  // (timing switched on during the call)
+    g_depth--;
+    if (!timed) return;
+    const Level& l = g_stack[g_depth];
+    const uint64_t spent = now_x16() - l.t0;
+    g_est_x16[l.part] += (spent - l.inner) * g_every;
+    if (g_depth > 0) g_stack[g_depth - 1].inner += spent;
+    else g_timing = false;
+}
+
+// Times a call for as long as it is in scope.
+struct Scope {
+    bool timed;
+    explicit Scope(int part) : timed(enter(part)) {}
+    ~Scope() { leave(timed); }
+};
+
+}  // namespace
+
+// The wrappers, by mangled name (the linker's --wrap works on symbol names). Member functions take `this` first.
+namespace melonDS {
+class ARMv4;
+class GPU3D;
+class NDS;
+class DMA;
+}  // namespace melonDS
+using u8 = uint8_t;
+using u16 = uint16_t;
+using u32 = uint32_t;
+
+#define PROBE(part, ret, sym, params, args)               \
+    extern "C" ret __real_##sym params;                   \
+    extern "C" ret __wrap_##sym params {                  \
+        Scope scope(bench::part);                         \
+        return __real_##sym args;                         \
+    }
+
+PROBE(kArm7, void, _ZN7melonDS5ARMv47ExecuteILNS_14CPUExecuteModeE0EEEvv, (melonDS::ARMv4* t), (t))
+PROBE(kGx, void, _ZN7melonDS5GPU3D3RunEv, (melonDS::GPU3D* t), (t))
+PROBE(kTimers, void, _ZN7melonDS3NDS9RunTimersEj, (melonDS::NDS* t, u32 cpu), (t, cpu))
+PROBE(kDma, void, _ZN7melonDS3DMA3RunEv, (melonDS::DMA* t), (t))
+// (u64 is unsigned long on 64-bit Linux, unsigned long long on the Vita: the mangled names differ.)
+#if defined(__LP64__)
+PROBE(kSystem, void, _ZN7melonDS3NDS9RunSystemEm, (melonDS::NDS* t, unsigned long ts), (t, ts))
+#else
+PROBE(kSystem, void, _ZN7melonDS3NDS9RunSystemEy, (melonDS::NDS* t, unsigned long long ts), (t, ts))
+#endif
+PROBE(kIo9, u8, _ZN7melonDS3NDS9ARM9Read8Ej, (melonDS::NDS* t, u32 a), (t, a))
+PROBE(kIo9, u16, _ZN7melonDS3NDS10ARM9Read16Ej, (melonDS::NDS* t, u32 a), (t, a))
+PROBE(kIo9, u32, _ZN7melonDS3NDS10ARM9Read32Ej, (melonDS::NDS* t, u32 a), (t, a))
+PROBE(kIo9, void, _ZN7melonDS3NDS10ARM9Write8Ejh, (melonDS::NDS* t, u32 a, u8 v), (t, a, v))
+PROBE(kIo9, void, _ZN7melonDS3NDS11ARM9Write16Ejt, (melonDS::NDS* t, u32 a, u16 v), (t, a, v))
+PROBE(kIo9, void, _ZN7melonDS3NDS11ARM9Write32Ejj, (melonDS::NDS* t, u32 a, u32 v), (t, a, v))
+PROBE(kIo9, u8, _ZN7melonDS3NDS11ARM9IORead8Ej, (melonDS::NDS* t, u32 a), (t, a))
+PROBE(kIo9, u16, _ZN7melonDS3NDS12ARM9IORead16Ej, (melonDS::NDS* t, u32 a), (t, a))
+PROBE(kIo9, u32, _ZN7melonDS3NDS12ARM9IORead32Ej, (melonDS::NDS* t, u32 a), (t, a))
+PROBE(kIo9, void, _ZN7melonDS3NDS12ARM9IOWrite8Ejh, (melonDS::NDS* t, u32 a, u8 v), (t, a, v))
+PROBE(kIo9, void, _ZN7melonDS3NDS13ARM9IOWrite16Ejt, (melonDS::NDS* t, u32 a, u16 v), (t, a, v))
+PROBE(kIo9, void, _ZN7melonDS3NDS13ARM9IOWrite32Ejj, (melonDS::NDS* t, u32 a, u32 v), (t, a, v))
+
+namespace bench {
+
+void probes_timing(int sample_every) {
+    g_every = sample_every > 0 ? uint32_t(sample_every) : 0;
+    for (uint32_t& c : g_countdown) c = 0;
+#ifdef __vita__
+    bench_vita_wait3d_timing(g_every != 0);
+#endif
+}
+
+Probes probes_take() {
+    Probes p;
+    for (int i = 0; i < kParts; i++) {
+        p.ms[i] = double(g_est_x16[i]) / 16000.0;
+        p.calls[i] = g_calls[i];
+        g_est_x16[i] = 0;
+        g_calls[i] = 0;
+    }
+#ifdef __vita__
+    p.wait3d_ms = bench_vita_wait3d_take();
+    p.fiber_switches = ntr_vita_fiber_switches;
+    ntr_vita_fiber_switches = 0;
+#endif
+    return p;
+}
+
+}  // namespace bench
