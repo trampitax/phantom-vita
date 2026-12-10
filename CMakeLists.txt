@@ -1,0 +1,116 @@
+cmake_minimum_required(VERSION 3.20)
+# phantom-vita: Phantom Hourglass on the PS Vita, on top of phantom-tracks (upstream/phantom-tracks, unmodified).
+#
+# Today this builds ph_bench: the recompiled game linked statically with upstream's runtime and melonDS, no window,
+# driven by a save state and an input script, timing every frame. It builds for the desktop (the comparison, and
+# phase 1's static link) and for the Vita (VitaSDK toolchain: -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake).
+#
+# The game's C is not generated here: it comes from a desktop build of upstream from the player's own ROM
+# (upstream/phantom-tracks/games/ph/build/<preset>/recomp_generated), as upstream's Android build does.
+project(phantom_vita VERSION 0.0.1 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+if(VITA)
+  # melonDS links ${CMAKE_DL_LIBS}; VitaSDK's libdl needs taiHEN's module info and SceSblSsMgr's hash call, after it:
+  # at the line's very end (as eidos-vita does).
+  string(APPEND CMAKE_C_STANDARD_LIBRARIES " -ltaihen_stub -lSceSblSsMgr_stub")
+  string(APPEND CMAKE_CXX_STANDARD_LIBRARIES " -ltaihen_stub -lSceSblSsMgr_stub")
+endif()
+
+set(PT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/upstream/phantom-tracks)
+set(NTR_ENGINE_DIR ${PT_DIR}/engine)
+set(NTR_GAME_DIR ${PT_DIR}/games/ph)
+set(PH_SRC ${NTR_GAME_DIR}/frontend/src)
+set(NTR_ENGINE_SRC ${NTR_ENGINE_DIR}/frontend/src)
+
+set(PH_GENERATED_DIR "${NTR_GAME_DIR}/build/linux-release/recomp_generated" CACHE PATH
+    "The recomp_generated folder of a desktop build of upstream (python3 scripts/build.py build --rom ...)")
+if(NOT EXISTS "${PH_GENERATED_DIR}/func_table.c")
+  message(FATAL_ERROR "No generated game code in ${PH_GENERATED_DIR}: build upstream from your ROM first (docs/PLAN.md)")
+endif()
+set(PH_GAME_OPT "-O2" CACHE STRING "Optimization flag for the recompiled game")
+
+# ---- upstream's engine libraries, as upstream builds them (no SDL3: FFCC_BUILD_GAME off skips its download) ----
+set(FFCC_BUILD_GAME OFF)
+add_subdirectory(${NTR_ENGINE_DIR}/common common)
+add_subdirectory(${NTR_ENGINE_DIR}/third_party third_party)
+add_subdirectory(${NTR_ENGINE_DIR}/runtime runtime)
+
+if(VITA)
+  # fiber.cpp has no 32-bit ARM case (it would take ucontext, which newlib lacks): ours runs each fiber on a kernel thread (src/vita/fiber_vita_threads.cpp).
+  get_target_property(rt_sources ntr_runtime SOURCES)
+  list(FILTER rt_sources EXCLUDE REGEX "src/fiber\\.cpp$")
+  set_property(TARGET ntr_runtime PROPERTY SOURCES ${rt_sources})
+  target_sources(ntr_runtime PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/vita/fiber_vita_threads.cpp)
+  target_include_directories(ntr_runtime PRIVATE ${NTR_ENGINE_DIR}/runtime/src)
+endif()
+
+# ---- the recompiled game, a static library (the Vita cannot dlopen it; ntr_game_load is called directly) ----
+file(GLOB PH_GEN_SHARDS CONFIGURE_DEPENDS "${PH_GENERATED_DIR}/funcs_*.c")
+add_library(ph_game STATIC ${PH_GENERATED_DIR}/func_table.c ${PH_GEN_SHARDS})
+target_include_directories(ph_game PRIVATE ${PH_GENERATED_DIR} ${NTR_ENGINE_DIR}/runtime/include)
+target_compile_definitions(ph_game PRIVATE NTR_GAME_MODULE=1)
+target_compile_options(ph_game PRIVATE -w -ffreestanding -fno-stack-protector ${PH_GAME_OPT})
+
+# ---- the game's hooks (hooks.txt), upstream's own files ----
+set(PH_HD_FONT_SRC ${CMAKE_CURRENT_BINARY_DIR}/hd_font_data.cpp)
+add_custom_command(
+  OUTPUT ${PH_HD_FONT_SRC}
+  COMMAND ${CMAKE_COMMAND} -D INPUT=${NTR_ENGINE_DIR}/frontend/res/fonts/Inter-Bold.ttf
+          -D OUTPUT=${PH_HD_FONT_SRC} -D NS=ph -P ${NTR_ENGINE_DIR}/cmake/EmbedFont.cmake
+  DEPENDS ${NTR_ENGINE_DIR}/frontend/res/fonts/Inter-Bold.ttf ${NTR_ENGINE_DIR}/cmake/EmbedFont.cmake
+  VERBATIM)
+
+add_executable(ph_bench
+  src/bench/bench_main.cpp src/bench/arm7_timer.cpp
+  ${PH_SRC}/ph_game.cpp ${PH_SRC}/ph_hooks.cpp ${PH_SRC}/ph_pad_hooks.cpp ${PH_SRC}/ph_text.cpp
+  ${PH_SRC}/ph_warp.cpp ${PH_SRC}/ph_temple.cpp ${PH_HD_FONT_SRC})
+target_include_directories(ph_bench PRIVATE src/bench ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
+target_compile_options(ph_bench PRIVATE -O2)
+# The runtime and melonDS call each other: listed twice for linkers that search each archive once ($<LINK_GROUP:RESCAN>
+# is not offered for the Vita platform).
+target_link_libraries(ph_bench PRIVATE ph_game ntr_runtime melonds_core ntr_runtime melonds_core ntr_common)
+# The ARM7 timer (src/bench/arm7_timer.cpp) wraps melonDS's ARM7 interpreter as the runtime's scheduler calls it.
+target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS5ARMv47ExecuteILNS_14CPUExecuteModeE0EEEvv")
+
+if(VITA)
+  include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
+  target_sources(ph_bench PRIVATE src/vita/ui_vita.cpp src/vita/melon_sync_vita.cpp)
+  # melonDS's semaphores and mutexes on the kernel's objects (src/vita/melon_sync_vita.cpp), in place of upstream's.
+  foreach(sym
+      _ZN7melonDS8Platform16Semaphore_CreateEv
+      _ZN7melonDS8Platform14Semaphore_FreeEPNS0_9SemaphoreE
+      _ZN7melonDS8Platform15Semaphore_ResetEPNS0_9SemaphoreE
+      _ZN7melonDS8Platform14Semaphore_WaitEPNS0_9SemaphoreE
+      _ZN7melonDS8Platform17Semaphore_TryWaitEPNS0_9SemaphoreEi
+      _ZN7melonDS8Platform14Semaphore_PostEPNS0_9SemaphoreEi
+      _ZN7melonDS8Platform12Mutex_CreateEv
+      _ZN7melonDS8Platform10Mutex_FreeEPNS0_5MutexE
+      _ZN7melonDS8Platform10Mutex_LockEPNS0_5MutexE
+      _ZN7melonDS8Platform12Mutex_UnlockEPNS0_5MutexE
+      _ZN7melonDS8Platform13Mutex_TryLockEPNS0_5MutexE
+      )
+    target_link_options(ph_bench PRIVATE "-Wl,--wrap=${sym}")
+  endforeach()
+  target_link_libraries(ph_bench PRIVATE SceDisplay_stub SceSysmodule_stub ScePower_stub SceSysmem_stub SceAppUtil_stub pthread)
+  # libstdc++ reaches pthread through weak references (gthr-default.h), and the linker turns a call to a weak symbol
+  # nothing else links into a nop. pthread_cancel tells it threads exist (without it std::thread throws); without
+  # pthread_once a function-static's guard locks a null mutex; without pthread_cond_* a condition_variable never waits.
+  foreach(sym pthread_cancel pthread_once pthread_cond_wait pthread_cond_timedwait pthread_cond_signal
+              pthread_cond_broadcast pthread_cond_destroy)
+    target_link_options(ph_bench PRIVATE "-Wl,-u,${sym}")
+  endforeach()
+  # As eidos-vita (vitasdk/vita-toolchain issue 303): room for the SCE tables after a large code segment.
+  target_link_options(ph_bench PRIVATE "-Wl,--defsym=__sce_headroom=0x10000")
+  # The largest memory budget an application can ask for (about 365 MiB), as eidos-vita.
+  set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
+  vita_create_self(ph_bench.self ph_bench UNSAFE)
+  vita_create_vpk(ph_bench.vpk PHVB00001 ph_bench.self VERSION 01.00 NAME "PH bench")
+endif()

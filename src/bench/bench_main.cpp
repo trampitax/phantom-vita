@@ -1,0 +1,548 @@
+// ph_bench: Phantom Hourglass with no window, timing every frame.
+//
+// It loads the player's ROM and the recompiled game (linked in statically: ntr_game_load is called directly), boots
+// it, optionally loads a save state, plays an input script, and after a number of frames writes how long each part of
+// the frames took. The same program runs on the desktop and on the Vita, so both can be compared on the same scene.
+//
+//   ph_bench --rom R [--state S] [--script T] [--save F] [--frames N] [--out O] [--csv C] [--set key=value]...
+//
+// Settings (bench.cfg lines on the Vita, --set on the desktop), all key=integer:
+//   threaded 1, cpu_speed 4, frames 1800, watchdog 60 (seconds without progress before aborting for a dump);
+//   upstream's speed-ups, off by default as there: mic_fast 0|1, spi_instant 0|1, rtc_batch 1..64, spu_batch 1..32,
+//   sync_cycles 16..4096 (64: melonDS's value);
+//   arm7_timing 0 (off) or N: time the ARM7 interpreter, one call in N (see arm7_timer.hpp).
+//
+// On the Vita the paths are fixed, under ux0:data/phantom-vita/: rom.nds, bench.state (optional), bench.txt (optional
+// script), azee.sav (optional) and bench.cfg (optional). Each run writes bench-NN-result.txt (summary, with the
+// settings), bench-NN-frames.csv (every measured frame) and bench-NN-log.txt (the runtime's log, with its perf lines),
+// NN being the first number not used yet, so runs never overwrite each other.
+//
+// Script lines, a subset of upstream's --input-script (frames counted from the start of the measurement):
+//   <frame> press A+Up [frames]    <frame> touch x,y [frames]    <frame> quit
+#include <pthread.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "ntr/recomp.h"
+#include "ntr/rom.hpp"
+#include "ntr/runtime.hpp"
+#include "ph_hooks.hpp"
+#include "arm7_timer.hpp"
+#include "ph_temple.hpp"
+#include "ui.hpp"
+
+#ifdef __vita__
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
+#include <psp2/power.h>
+// The C heap and the main thread's stack (as eidos-vita sizes them, within ATTRIBUTE2=12's budget).
+extern "C" {
+unsigned int _newlib_heap_size_user = 240u * 1024u * 1024u;
+unsigned int sceUserMainThreadStackSize = 4u * 1024u * 1024u;
+}
+#endif
+
+extern "C" const NtrGameInfo* ntr_game_load(const NtrHostApi* api);
+
+namespace fs = std::filesystem;
+
+namespace {
+
+// What the system says about itself (the Vita: clocks and free memory), for the report.
+std::string system_line(const char* when) {
+    char buf[256];
+#ifdef __vita__
+    SceKernelFreeMemorySizeInfo mem{};
+    mem.size = sizeof mem;
+    sceKernelGetFreeMemorySize(&mem);
+    std::snprintf(buf, sizeof buf, "%s: CPU %d MHz, bus %d, GPU %d; free memory: user %d KiB, cdram %d KiB, phycont %d KiB\n",
+                  when, scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency(),
+                  mem.size_user / 1024, mem.size_cdram / 1024, mem.size_phycont / 1024);
+#else
+    std::snprintf(buf, sizeof buf, "%s\n", when);
+#endif
+    return buf;
+}
+
+struct Args {
+    fs::path rom, state, script, save, out, csv;
+    uint64_t frames = 1800;  // 30 seconds of DS time
+    int cpu_speed = 4;       // upstream's default
+    bool threaded = true;
+    int watchdog_s = 60;  // abort (and so get a crash dump of every thread) after this long without progress; 0: off
+    // upstream's speed-ups (RuntimeOptions; their defaults are melonDS's behaviour)
+    bool mic_fast = false, spi_instant = false;
+    int rtc_batch = 1, spu_batch = 1, sync_cycles = 64;
+    int arm7_timing = 0;  // 0: off; N: time one ARM7 call in N
+
+    // One key=value setting; false if the key is unknown.
+    bool set(const std::string& kv) {
+        const auto eq = kv.find('=');
+        if (eq == std::string::npos) return false;
+        std::string k = kv.substr(0, eq);
+        while (!k.empty() && (k.back() == ' ' || k.back() == '\t')) k.pop_back();
+        const int v = std::atoi(kv.c_str() + eq + 1);
+        if (k == "threaded") threaded = v != 0;
+        else if (k == "cpu_speed") cpu_speed = v;
+        else if (k == "frames") frames = uint64_t(v);
+        else if (k == "watchdog") watchdog_s = v;
+        else if (k == "mic_fast") mic_fast = v != 0;
+        else if (k == "spi_instant") spi_instant = v != 0;
+        else if (k == "rtc_batch") rtc_batch = v;
+        else if (k == "spu_batch") spu_batch = v;
+        else if (k == "sync_cycles") sync_cycles = v;
+        else if (k == "arm7_timing") arm7_timing = v;
+        else return false;
+        return true;
+    }
+
+    // Every setting, for the report: a run's result says how it was made.
+    std::string describe() const {
+        char buf[320];
+        std::snprintf(buf, sizeof buf,
+                      "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
+                      "spu_batch=%d sync_cycles=%d arm7_timing=%d\n",
+                      threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
+                      sync_cycles, arm7_timing);
+        return buf;
+    }
+};
+
+// ---- the watchdog: what the program is doing, and when it last moved on ----
+std::atomic<const char*> g_phase{"starting"};
+std::atomic<long long> g_last_progress_ms{0};
+std::atomic<bool> g_done{false};
+
+long long mono_ms() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+// A new phase: on the screen, in the log, and for the watchdog.
+void phase(const char* what) {
+    g_phase = what;
+    g_last_progress_ms = mono_ms();
+    std::fprintf(stderr, "bench: phase: %s\n", what);
+    ui::status(what);
+}
+
+void* watchdog_thread(void* p) {
+    const int limit_s = *static_cast<const int*>(p);
+    while (!g_done) {
+        sleep(1);
+        if (g_done) break;
+        const long long idle = mono_ms() - g_last_progress_ms.load();
+        if (idle > limit_s * 1000LL) {
+            std::fprintf(stderr, "watchdog: no progress for %lld s in phase \"%s\": aborting for a crash dump\n",
+                         idle / 1000, g_phase.load());
+            std::fflush(stderr);
+            ui::status("Stuck: aborting for a dump");
+            std::abort();
+        }
+    }
+    return nullptr;
+}
+
+std::vector<uint8_t> read_file(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return {};
+    return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+struct Step {
+    uint64_t frame = 0, frames = 4;
+    uint32_t buttons = 0;
+    int tx = -1, ty = -1;
+    bool quit = false;
+};
+
+uint32_t button_bit(std::string name) {
+    for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+    static const struct { const char* n; uint32_t b; } kBits[] = {
+        {"a", ntr::KeyA}, {"b", ntr::KeyB}, {"x", ntr::KeyX}, {"y", ntr::KeyY}, {"l", ntr::KeyL}, {"r", ntr::KeyR},
+        {"start", ntr::KeyStart}, {"select", ntr::KeySelect}, {"up", ntr::KeyUp}, {"down", ntr::KeyDown},
+        {"left", ntr::KeyLeft}, {"right", ntr::KeyRight}};
+    for (const auto& k : kBits)
+        if (name == k.n) return k.b;
+    return 0;
+}
+
+bool load_script(const fs::path& p, std::vector<Step>& out, std::string& error) {
+    std::ifstream f(p);
+    if (!f) return error = "cannot read " + p.string(), false;
+    std::string line;
+    for (int n = 1; std::getline(f, line); n++) {
+        if (const auto h = line.find('#'); h != std::string::npos) line.erase(h);
+        std::istringstream ss(line);
+        Step s;
+        std::string verb;
+        if (!(ss >> s.frame)) continue;  // (blank line)
+        ss >> verb;
+        if (verb == "press") {
+            std::string keys;
+            ss >> keys;
+            std::stringstream ks(keys);
+            for (std::string k; std::getline(ks, k, '+');) {
+                const uint32_t b = button_bit(k);
+                if (!b) return error = "line " + std::to_string(n) + ": unknown button " + k, false;
+                s.buttons |= b;
+            }
+            ss >> s.frames;
+        } else if (verb == "touch") {
+            char comma = 0;
+            if (!(ss >> s.tx >> comma >> s.ty) || comma != ',')
+                return error = "line " + std::to_string(n) + ": touch x,y", false;
+            ss >> s.frames;
+        } else if (verb == "quit") {
+            s.quit = true;
+        } else {
+            return error = "line " + std::to_string(n) + ": unknown step " + verb, false;
+        }
+        out.push_back(s);
+    }
+    return true;
+}
+
+double now_ms() {
+    using namespace std::chrono;
+    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
+
+struct Stats {
+    std::vector<double> v;
+    double mean() const {
+        double s = 0;
+        for (double x : v) s += x;
+        return v.empty() ? 0 : s / double(v.size());
+    }
+    double pct(double p) const {
+        if (v.empty()) return 0;
+        std::vector<double> s = v;
+        std::sort(s.begin(), s.end());
+        return s[std::min(s.size() - 1, size_t(p * double(s.size() - 1) + 0.5))];
+    }
+    double max() const { return v.empty() ? 0 : *std::max_element(v.begin(), v.end()); }
+};
+
+class BenchHost : public ntr::Host {
+public:
+    BenchHost(const Args& a, std::vector<Step> script, std::vector<uint8_t> state)
+        : args_(a), script_(std::move(script)), state_(std::move(state)) {}
+
+    void attach(ntr::Runtime* rt) { rt_ = rt; }
+
+    bool on_frame(const ntr::Frame& f) override {
+        const double t = now_ms();
+        boot_frames_++;
+        g_last_progress_ms = mono_ms();
+        const bench::Arm7Frame arm7 = bench::arm7_take();  // (during the boot: thrown away)
+        if (!measuring_) {
+            if (boot_frames_ % 15 == 0) ui::screens(f.top, f.bottom), ui::keep_awake();
+            if (!state_.empty() && !state_requested_) {
+                state_requested_ = true;
+                rt_->request_load_state(std::move(state_));
+                return true;
+            }
+            if (!state_requested_ || state_done_) {
+                if (!state_ok_ && state_requested_) return false;  // (on_state_loaded said why)
+                measuring_ = true;
+                boot_ms_ = t - created_ms_;
+                start_ms_ = t;
+                if (!args_.csv.empty() && (csv_ = std::fopen(args_.csv.string().c_str(), "w")))
+                    std::fputs("frame,wall_ms,emulation_ms,render_ms,arm7_ms,arm7_calls\n", csv_);
+                last_ms_ = t;
+                std::fprintf(stderr, "bench: measuring from boot frame %llu\n", (unsigned long long)boot_frames_);
+                phase("Measuring");
+            }
+            return true;
+        }
+        // One measured frame: the runtime's own split, and the wall time since the last frame (nothing else runs
+        // between frames here: no window, no pacing).
+        emu_.v.push_back(f.emu_ms);
+        render_.v.push_back(f.render_ms);
+        wall_.v.push_back(t - last_ms_);
+        arm7_.v.push_back(arm7.ms);
+        arm7_calls_.v.push_back(double(arm7.calls));
+        last_ms_ = t;
+        frame_++;
+        // The progress display, every 15 frames (a few hundred microseconds on the Vita: outside the emulation time).
+        if (frame_ % 15 == 0 || frame_ == args_.frames) {
+            ui::Progress p;
+            p.frame = frame_;
+            p.total = args_.frames;
+            p.elapsed_s = (t - start_ms_) / 1000.0;
+            p.mean_ms = emu_.mean();
+            p.last_ms = f.emu_ms;
+            ui::progress(p);
+            ui::screens(f.top, f.bottom);
+        }
+        if (csv_)
+            std::fprintf(csv_, "%llu,%.3f,%.3f,%.3f,%.3f,%lu\n", (unsigned long long)frame_, wall_.v.back(), f.emu_ms,
+                         f.render_ms, arm7.ms, (unsigned long)arm7.calls);
+
+        uint32_t held = 0;
+        bool touching = false;
+        int tx = 0, ty = 0;
+        for (const Step& s : script_) {
+            if (s.quit && frame_ >= s.frame) return false;
+            if (frame_ < s.frame || frame_ >= s.frame + s.frames) continue;
+            held |= s.buttons;
+            if (s.tx >= 0) touching = true, tx = s.tx, ty = s.ty;
+        }
+        rt_->set_buttons(held, held & ~held_);
+        held_ = held;
+        if (touching) rt_->touch(tx, ty);
+        else rt_->release_touch();
+        return frame_ < args_.frames;
+    }
+
+    void on_state_loaded(bool ok, const std::string& error) override {
+        state_done_ = true;
+        state_ok_ = ok;
+        if (!ok) std::fprintf(stderr, "bench: the save state did not load: %s\n", error.c_str());
+        else std::fprintf(stderr, "bench: save state loaded\n");
+    }
+
+    ~BenchHost() override {
+        if (csv_) std::fclose(csv_);
+    }
+
+    std::string report() const {
+        char buf[512];
+        std::string r;
+        const double secs = (last_ms_ - start_ms_) / 1000.0;
+        std::snprintf(buf, sizeof buf, "boot to the first measured frame (with the state load): %.2f s\n",
+                      boot_ms_ / 1000.0);
+        r += buf;
+        std::snprintf(buf, sizeof buf, "frames %llu in %.2f s: %.1f frames/s (unpaced)\n", (unsigned long long)frame_,
+                      secs, secs > 0 ? double(frame_) / secs : 0.0);
+        r += buf;
+        r += "ms per frame       mean    p50    p95    p99    max\n";
+        auto line = [&](const char* name, const Stats& s) {
+            std::snprintf(buf, sizeof buf, "%-14s %8.2f %6.2f %6.2f %6.2f %6.2f\n", name, s.mean(), s.pct(0.5),
+                          s.pct(0.95), s.pct(0.99), s.max());
+            r += buf;
+        };
+        line("wall", wall_);
+        line("emulation", emu_);
+        line("  of it render", render_);
+        Stats game;
+        for (size_t i = 0; i < emu_.v.size(); i++) game.v.push_back(emu_.v[i] - render_.v[i]);
+        line("  the rest", game);
+        if (args_.arm7_timing > 0) {
+            Stats other;
+            for (size_t i = 0; i < emu_.v.size(); i++) other.v.push_back(game.v[i] - arm7_.v[i]);
+            line("    ARM7", arm7_);
+            line("    all else", other);
+            std::snprintf(buf, sizeof buf, "ARM7 calls per frame: mean %.0f, p50 %.0f, max %.0f (one in %d timed)\n",
+                          arm7_calls_.mean(), arm7_calls_.pct(0.5), arm7_calls_.max(), args_.arm7_timing);
+            r += buf;
+        }
+        return r;
+    }
+
+    bool ok() const { return measuring_ && frame_ > 0; }
+
+private:
+    const Args& args_;
+    std::vector<Step> script_;
+    std::vector<uint8_t> state_;
+    ntr::Runtime* rt_ = nullptr;
+    bool state_requested_ = false, state_done_ = false, state_ok_ = false, measuring_ = false;
+    uint64_t boot_frames_ = 0, frame_ = 0;
+    uint32_t held_ = 0;
+    double created_ms_ = now_ms(), boot_ms_ = 0, start_ms_ = 0, last_ms_ = 0;
+    std::FILE* csv_ = nullptr;
+    Stats emu_, render_, wall_, arm7_, arm7_calls_;
+};
+
+struct RunCtx {
+    const Args* args;
+    int result = 1;
+};
+
+void* bench_thread(void* p) {
+    RunCtx& ctx = *static_cast<RunCtx*>(p);
+    const Args& a = *ctx.args;
+
+    phase("Reading the ROM");
+    std::vector<uint8_t> rom = read_file(a.rom);
+    if (rom.empty()) return std::fprintf(stderr, "bench: cannot read the ROM %s\n", a.rom.string().c_str()), nullptr;
+    phase("Checking the ROM (SHA-1)");
+    const ntr::KnownRom* known = ntr::find_known_rom(ntr::sha1(rom));
+    if (!known || !known->supported || !ph::select_release(known->game_code))
+        return std::fprintf(stderr, "bench: not a supported Phantom Hourglass dump\n"), nullptr;
+
+    static NtrHostApi api;
+    ntr_fill_host_api(&api);
+    api.find_hook = &ph::find_hook;
+    const NtrGameInfo* info = ntr_game_load(&api);
+    if (!info || info->abi != NTR_ABI_VERSION) return std::fprintf(stderr, "bench: game code ABI mismatch\n"), nullptr;
+    if (info->game_code && std::strcmp(info->game_code, known->game_code) != 0)
+        return std::fprintf(stderr, "bench: the game code was built from %s, the ROM is %s\n", info->game_code,
+                            known->game_code),
+               nullptr;
+    ntr::GameCode code;
+    code.game_code = info->game_code ? info->game_code : "";
+    code.functions = info->functions;
+    code.function_count = info->function_count;
+    code.overlays = info->overlays;
+    code.overlay_count = info->overlay_count;
+
+    std::vector<Step> script;
+    if (!a.script.empty()) {
+        std::string error;
+        if (!load_script(a.script, script, error))
+            return std::fprintf(stderr, "bench: script: %s\n", error.c_str()), nullptr;
+    }
+    std::vector<uint8_t> state;
+    if (!a.state.empty()) {
+        state = read_file(a.state);
+        if (state.empty()) return std::fprintf(stderr, "bench: cannot read %s\n", a.state.string().c_str()), nullptr;
+    }
+
+    const std::string sys_start = system_line("start");
+    std::fputs(sys_start.c_str(), stderr);
+    ph::temple::set_dir(a.out.parent_path());
+    ntr::RuntimeOptions opt;
+    if (!a.save.empty()) opt.save_data = read_file(a.save);
+    opt.console_name = "Link";
+    opt.language = 1;
+    opt.cpu_speed = a.cpu_speed;
+    opt.video.renderer = ntr::Renderer::Software;
+    opt.video.threaded = a.threaded;
+    opt.perf = true;  // the runtime's own log line every 60 frames: emulation time and interpreter use
+    opt.mic_fast = a.mic_fast;
+    opt.spi_instant = a.spi_instant;
+    opt.rtc_batch = a.rtc_batch;
+    opt.spu_batch = a.spu_batch;
+    opt.sync_cycles = a.sync_cycles;
+    ntr::set_render_timing(true);
+    bench::arm7_timing(a.arm7_timing);
+
+    phase("Creating the runtime");
+    BenchHost host(a, std::move(script), std::move(state));
+    std::unique_ptr<ntr::Runtime> rt = ntr::Runtime::create(std::move(rom), code, host, std::move(opt));
+    host.attach(rt.get());
+    std::fprintf(stderr, "bench: %lu recompiled functions, %lu overlays; running\n",
+                 (unsigned long)code.function_count, (unsigned long)code.overlay_count);
+    phase(a.state.empty() ? "Booting" : "Booting, then the state");
+    rt->run();
+
+    std::string report = host.report();
+    char head[256];
+    std::snprintf(head, sizeof head, "ph_bench: cpu_speed %d, software renderer %s, state %s, script %s\n",
+                  a.cpu_speed, a.threaded ? "threaded" : "single-thread",
+                  a.state.empty() ? "none" : a.state.filename().string().c_str(),
+                  a.script.empty() ? "none" : a.script.filename().string().c_str());
+    report = head + a.describe() + sys_start + report + system_line("end");
+    std::fputs(report.c_str(), stderr);
+    if (std::FILE* f = std::fopen(a.out.string().c_str(), "w")) {
+        std::fputs(report.c_str(), f);
+        std::fclose(f);
+    }
+    ctx.result = host.ok() ? 0 : 1;
+    g_done = true;
+    ui::status(ctx.result == 0 ? "Done: see the result file" : "Failed: see the log file");
+    return nullptr;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Args a;
+#ifdef __vita__
+    (void)argc, (void)argv;
+    scePowerSetArmClockFrequency(444);
+    scePowerSetBusClockFrequency(222);
+    scePowerSetGpuClockFrequency(222);
+    scePowerSetGpuXbarClockFrequency(166);
+    const fs::path dir = "ux0:data/phantom-vita";
+    a.rom = dir / "rom.nds";
+    // This run's number: the first NN with no bench-NN-log.txt yet.
+    int run = 1;
+    char name[64];
+    for (;; run++) {
+        std::snprintf(name, sizeof name, "bench-%02d-log.txt", run);
+        if (!fs::exists(dir / name)) break;
+    }
+    auto run_file = [&](const char* what) {
+        std::snprintf(name, sizeof name, "bench-%02d-%s", run, what);
+        return dir / name;
+    };
+    a.out = run_file("result.txt");
+    a.csv = run_file("frames.csv");
+    if (fs::exists(dir / "bench.state")) a.state = dir / "bench.state";
+    if (fs::exists(dir / "bench.txt")) a.script = dir / "bench.txt";
+    if (fs::exists(dir / "azee.sav")) a.save = dir / "azee.sav";
+    std::string unknown;
+    if (std::ifstream cfg(dir / "bench.cfg"); cfg) {
+        for (std::string l; std::getline(cfg, l);) {
+            if (const auto h = l.find('#'); h != std::string::npos) l.erase(h);
+            if (l.find('=') != std::string::npos && !a.set(l)) unknown += " " + l;
+        }
+    }
+    std::freopen(run_file("log.txt").string().c_str(), "w", stderr);
+    std::setvbuf(stderr, nullptr, _IOLBF, 1024);  // (line by line: a crash must not lose the last lines)
+    std::fprintf(stderr, "bench: run %02d; %s", run, a.describe().c_str());
+    if (!unknown.empty()) std::fprintf(stderr, "bench: bench.cfg: unknown lines (ignored):%s\n", unknown.c_str());
+    ui::init();
+    std::snprintf(name, sizeof name, "Run %02d", run);
+    ui::status(name);
+#else
+    a.out = "bench-result.txt";
+    for (int i = 1; i < argc; i++) {
+        const std::string s = argv[i];
+        const bool has = i + 1 < argc;
+        if (s == "--rom" && has) a.rom = argv[++i];
+        else if (s == "--state" && has) a.state = argv[++i];
+        else if (s == "--script" && has) a.script = argv[++i];
+        else if (s == "--save" && has) a.save = argv[++i];
+        else if (s == "--out" && has) a.out = argv[++i];
+        else if (s == "--csv" && has) a.csv = argv[++i];
+        else if (s == "--frames" && has) a.frames = std::strtoull(argv[++i], nullptr, 10);
+        else if (s == "--cpu-speed" && has) a.cpu_speed = std::atoi(argv[++i]);
+        else if (s == "--no-threaded") a.threaded = false;
+        else if (s == "--watchdog" && has) a.watchdog_s = std::atoi(argv[++i]);
+        else if (s == "--set" && has) {
+            if (!a.set(argv[++i])) return std::fprintf(stderr, "ph_bench: unknown setting %s\n", argv[i]), 2;
+        }
+        else return std::fprintf(stderr, "ph_bench: unknown argument %s\n", s.c_str()), 2;
+    }
+    if (a.rom.empty()) return std::fprintf(stderr, "ph_bench --rom R [--state S] [--script T] [--frames N] ...\n"), 2;
+#endif
+
+    // The game runs on a thread with a large stack, as upstream's frontend gives it (64 MiB there).
+    RunCtx ctx{&a};
+    g_last_progress_ms = mono_ms();
+    if (a.watchdog_s > 0) {
+        pthread_t w;
+        if (pthread_create(&w, nullptr, &watchdog_thread, &a.watchdog_s) == 0) pthread_detach(w);
+    }
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 16u * 1024u * 1024u);
+    pthread_t t;
+    if (pthread_create(&t, &attr, &bench_thread, &ctx) != 0) return std::fprintf(stderr, "cannot start\n"), 1;
+    pthread_join(t, nullptr);
+#ifdef __vita__
+    if (ctx.result != 0) ui::status("Failed: see the log file");
+    sleep(ctx.result == 0 ? 3 : 15);  // (time to read the screen before the app closes)
+#endif
+    std::fflush(stderr);
+#ifdef __vita__
+    sceKernelExitProcess(ctx.result);
+#endif
+    return ctx.result;
+}

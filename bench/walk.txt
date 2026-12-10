@@ -1,0 +1,18 @@
+# ph_bench input script: Link walks around wherever the state left him.
+# Without the controller hooks, PH moves Link toward a held touch (the bottom screen is 256x192; Link stands near
+# its middle), so each leg holds the stylus to one side of him. Frames count from the start of the measurement.
+#
+#   <frame> press A+Up [frames]    <frame> touch x,y [frames]    <frame> quit
+
+  60 touch 230,96 120   # right
+ 200 touch 128,20 120   # up
+ 340 touch 26,96 120    # left
+ 480 touch 128,172 120  # down
+ 620 touch 230,30 120   # up-right
+ 760 touch 26,170 120   # down-left
+ 900 touch 230,170 120  # down-right
+1040 touch 26,30 120    # up-left
+1180 touch 230,96 120   # right
+1320 touch 26,96 120    # left
+1460 touch 128,20 120   # up
+1600 touch 128,172 120  # down
