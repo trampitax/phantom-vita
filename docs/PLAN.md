@@ -303,8 +303,39 @@ this runtime, with DSVita credited where its approach is followed.
   map), and from boot without a state (6600 frames: logos, the intro's water, title, file selection, naming
   keyboard, Wi-Fi setup).
 
-Next, (4): the same shaders in Cg for vitaGL, the 3D frame read whole, the composition on the present thread, and
-melonDS's software 2D no longer drawing.
+### Plan for (4): the Vita build
+
+Goal: melonDS's software 2D stops drawing; the present thread composes both screens. Expected about 20 DS frames/s
+(from 11.1, run 17.2). Steps, in order, each one checked before the next:
+
+1. **The renderer draws nothing in a new mode** (`Mode::Gpu`): `DrawScanline` only records, `DrawSprites` only
+   records, and no `soft_->DrawScanline`. melonDS's 3D renderer stays (threaded); the 2D renderer still needs a 3D
+   renderer to own, so ours keeps `Soft` for that and for display capture (a frame with `GPU.CaptureEnable` is handed
+   to `soft_` whole, as the design says). `GetFramebuffers` returns false only if the runtime copes (it takes the GL
+   path then: check `runtime.cpp:452`); otherwise keep returning a framebuffer the present thread ignores.
+2. **The 3D frame whole**, at VBlank, instead of `GetLine` per line: `SoftRenderer3D::ColorBuffer` rows
+   (`ScanlineWidth` 258, `FirstPixelOffset` 259) with `GPU3D.RenderXPos` scrolling as `GetLine` applies it; with the
+   threaded renderer, wait for it to finish first (`Finish3DRendering` at VCOUNT 192 already does). Check on the PC
+   that the harness stays exact with threaded=1 then. This ends the blue band (runs 17, 17.2).
+3. **Wider reads.** The PC shader reads one byte per fetch (`rd8`); on the Vita each fetch is costly. Upload VRAM and
+   palettes as 16-bit texels and the line records as RGBA8 rows (one texel = 4 bytes), and give the shader `rd16`
+   and `rd32` that fetch once. Check on the PC first (the harness must stay exact), then measure.
+4. **Cg.** The shaders go through a few macros (`uint`/`uvec`, `texelFetch` versus point-sampled `tex2D` at texel
+   centres, `gl_FragCoord`, `flat` varyings, the sprite id as a float attribute) so one source builds as GLSL ES 3.00
+   and as Cg. Created with `GL_CG_VERTEX_SHADER_EXT` / `GL_CG_FRAGMENT_SHADER_EXT` (as `present_gl.cpp`; created as
+   GLSL, linking crashed in SceGxm). To check first, on a small test shader: integer bit operations and unsigned
+   wraparound in psp2 Cg (DSVita uses them: see its shaders in `~/projects/ref/DSVita`), integer vertex attributes,
+   `gl_VertexID` (likely absent: draw the full-screen triangle from a vertex buffer), depth test on an FBO, and how
+   a 1024-wide texture of ~1300 rows uploads in place (`vglGetGxmTexture`, as `present_gl.cpp`).
+5. **On the present thread.** The emulation thread hands over a `FrameData` (triple buffer, as the screens today);
+   the present thread writes it into the textures in place after `glFinish`, runs the sprite pass and the
+   composition into a 256x384 target, and draws that to the screen (A or B on top per `screen_swap`; one swap per
+   frame is enough in practice, lines with mixed swap are rare). The copy of ~1.3 MB a frame: DMA or memcpy, measure.
+6. **Bench config 20** (gpu2d=3, the Vita mode) and a run: report render ms, present-thread ms per pass, fps.
+
+Risks: Cg integer speed (DSVita's renderer shows it works); the composition shader's length (split the BG kinds
+into variants per BG mode if the compiler struggles); VRAM changed mid-frame (raster effects through VRAM, not seen
+in the scenes tried).
 
 ## Upstream policy
 
