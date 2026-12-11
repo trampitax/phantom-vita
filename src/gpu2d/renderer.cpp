@@ -17,6 +17,41 @@ Stats g_stats;
 FrameLines g_frames[2];
 int g_back = 0;           // the frame being recorded
 bool g_have_last = false;
+FrameData g_data[2];      // Mode::Frames
+int g_data_back = 0;
+bool g_have_data = false;
+uint32_t g_3d[192 * 256];  // Mode::Frames: the 3D lines of the frame being recorded
+
+// What changes at most once a frame, as melonDS's OpenGL renderer takes it: the VRAM banks mapped to each region,
+// flattened (MakeVRAMFlat_*Coherent rebuilds what changed since the last call), then copied.
+void take(melonDS::GPU& gpu, FrameData& d) {
+    auto abg = gpu.VRAMDirty_ABG.DeriveState(gpu.VRAMMap_ABG, gpu);
+    gpu.MakeVRAMFlat_ABGCoherent(abg);
+    auto bbg = gpu.VRAMDirty_BBG.DeriveState(gpu.VRAMMap_BBG, gpu);
+    gpu.MakeVRAMFlat_BBGCoherent(bbg);
+    auto aobj = gpu.VRAMDirty_AOBJ.DeriveState(gpu.VRAMMap_AOBJ, gpu);
+    gpu.MakeVRAMFlat_AOBJCoherent(aobj);
+    auto bobj = gpu.VRAMDirty_BOBJ.DeriveState(gpu.VRAMMap_BOBJ, gpu);
+    gpu.MakeVRAMFlat_BOBJCoherent(bobj);
+    auto abgx = gpu.VRAMDirty_ABGExtPal.DeriveState(gpu.VRAMMap_ABGExtPal, gpu);
+    gpu.MakeVRAMFlat_ABGExtPalCoherent(abgx);
+    auto bbgx = gpu.VRAMDirty_BBGExtPal.DeriveState(gpu.VRAMMap_BBGExtPal, gpu);
+    gpu.MakeVRAMFlat_BBGExtPalCoherent(bbgx);
+    auto aobjx = gpu.VRAMDirty_AOBJExtPal.DeriveState(&gpu.VRAMMap_AOBJExtPal, gpu);
+    gpu.MakeVRAMFlat_AOBJExtPalCoherent(aobjx);
+    auto bobjx = gpu.VRAMDirty_BOBJExtPal.DeriveState(&gpu.VRAMMap_BOBJExtPal, gpu);
+    gpu.MakeVRAMFlat_BOBJExtPalCoherent(bobjx);
+    std::memcpy(d.palette, gpu.Palette, sizeof d.palette);
+    std::memcpy(d.oam, gpu.OAM, sizeof d.oam);
+    std::memcpy(d.bg_a, gpu.VRAMFlat_ABG, sizeof d.bg_a);
+    std::memcpy(d.bg_b, gpu.VRAMFlat_BBG, sizeof d.bg_b);
+    std::memcpy(d.obj_a, gpu.VRAMFlat_AOBJ, sizeof d.obj_a);
+    std::memcpy(d.obj_b, gpu.VRAMFlat_BOBJ, sizeof d.obj_b);
+    std::memcpy(d.bg_ext_a, gpu.VRAMFlat_ABGExtPal, sizeof d.bg_ext_a);
+    std::memcpy(d.bg_ext_b, gpu.VRAMFlat_BBGExtPal, sizeof d.bg_ext_b);
+    std::memcpy(d.obj_ext_a, gpu.VRAMFlat_AOBJExtPal, sizeof d.obj_ext_a);
+    std::memcpy(d.obj_ext_b, gpu.VRAMFlat_BOBJExtPal, sizeof d.obj_ext_b);
+}
 
 void record(EngineLine& l, const melonDS::GPU2D& u, uint16_t master_brightness) {
     l.dispcnt = u.DispCnt;
@@ -41,12 +76,14 @@ void record(EngineLine& l, const melonDS::GPU2D& u, uint16_t master_brightness) 
     l.layer_enable = u.LayerEnable;
     l.obj_enable = u.OBJEnable;
     l.forced_blank = u.ForcedBlank;
+    l.powered = u.Enabled;
     l.bg_mosaic_w = u.BGMosaicSize[0];
     l.bg_mosaic_h = u.BGMosaicSize[1];
     l.obj_mosaic_w = u.OBJMosaicSize[0];
     l.obj_mosaic_h = u.OBJMosaicSize[1];
     l.bg_mosaic_y = u.BGMosaicY;
     l.obj_mosaic_y = u.OBJMosaicY;
+    l.bg_mosaic_line = u.BGMosaicLine;
     l.eva = u.EVA;
     l.evb = u.EVB;
     l.evy = u.EVY;
@@ -54,10 +91,17 @@ void record(EngineLine& l, const melonDS::GPU2D& u, uint16_t master_brightness) 
     l.master_brightness = master_brightness;
 }
 
+// melonDS's software renderer, with its 3D renderer within reach (a protected member of melonDS::Renderer).
+class Soft : public melonDS::SoftRenderer {
+public:
+    using melonDS::SoftRenderer::SoftRenderer;
+    melonDS::Renderer3D& rend3d() { return *Rend3D; }
+};
+
 // Hands every call to melonDS's software renderer, recording each line on the way.
 class Renderer final : public melonDS::Renderer {
 public:
-    explicit Renderer(melonDS::NDS& nds) : melonDS::Renderer(nds.GPU), soft_(std::make_unique<melonDS::SoftRenderer>(nds)) {}
+    explicit Renderer(melonDS::NDS& nds) : melonDS::Renderer(nds.GPU), soft_(std::make_unique<Soft>(nds)) {}
 
     bool Init() override { return soft_->Init(); }
     void Reset() override { soft_->Reset(); }
@@ -74,10 +118,15 @@ public:
             record(f.a[v], GPU.GPU2D_A, GPU.MasterBrightnessA);
             record(f.b[v], GPU.GPU2D_B, GPU.MasterBrightnessB);
             f.screen_swap[v] = GPU.ScreenSwap;
+            f.screens_on[v] = GPU.ScreensEnabled;
             f.recorded++;
             g_stats.lines++;
         }
         soft_->DrawScanline(line);
+        // The 3D line the software renderer has just composed with. Asking again is only safe with the 3D on this
+        // thread (threaded, GetLine waits for the render thread to finish one more line): the bench sees to that.
+        if (v < 192 && g_mode == Mode::Frames)
+            std::memcpy(&g_3d[v * 256], soft_->rend3d().GetLine(int(v)), 256 * sizeof(uint32_t));
     }
     void DrawSprites(melonDS::u32 line) override { soft_->DrawSprites(line); }
 
@@ -100,6 +149,15 @@ public:
         g_stats.frames++;
         if (g_frames[g_back].recorded >= 192) {
             g_stats.whole_frames++;
+            if (g_mode == Mode::Frames) {
+                FrameData& d = g_data[g_data_back];
+                d.lines = g_frames[g_back];
+                take(GPU, d);
+                std::memcpy(d.out3d, g_3d, sizeof d.out3d);
+                d.frame = g_stats.frames;
+                g_data_back ^= 1;
+                g_have_data = true;
+            }
             g_back ^= 1;
             g_have_last = true;
         }
@@ -108,7 +166,7 @@ public:
     }
 
 private:
-    std::unique_ptr<melonDS::SoftRenderer> soft_;
+    std::unique_ptr<Soft> soft_;
 };
 
 }  // namespace
@@ -116,6 +174,7 @@ private:
 void set_mode(Mode mode) { g_mode = mode; }
 Stats stats() { return g_stats; }
 const FrameLines* last_frame() { return g_have_last ? &g_frames[g_back ^ 1] : nullptr; }
+const FrameData* last_data() { return g_have_data ? &g_data[g_data_back ^ 1] : nullptr; }
 
 }  // namespace gpu2d
 

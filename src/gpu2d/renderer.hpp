@@ -8,6 +8,7 @@
 
 #include <cstdint>
 
+#include "frame_data.hpp"
 #include "line_state.hpp"
 
 namespace gpu2d {
@@ -15,6 +16,7 @@ namespace gpu2d {
 enum class Mode {
     Off,     // melonDS's software renderer, as upstream installs it
     Record,  // ours: records each line, melonDS's software renderer still draws
+    Frames,  // as Record, and at the end of each frame takes everything else the GPU needs (last_data)
 };
 
 // Which renderer GPU::SetRenderer installs from now on (set before the runtime is created).
@@ -29,5 +31,8 @@ Stats stats();
 
 // The last whole frame's records (valid until the next frame ends), or null before the first one.
 const FrameLines* last_frame();
+
+// Mode::Frames: the last whole frame's data (valid until the next frame ends), or null.
+const FrameData* last_data();
 
 }  // namespace gpu2d

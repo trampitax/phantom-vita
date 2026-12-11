@@ -1,0 +1,30 @@
+// Everything the GPU composes one frame from (docs/PLAN.md, GPU step 2): the line records, and what changes at most
+// once a frame, taken when the frame ends: melonDS's flattened VRAM per region, the palettes and OAM; and the 3D
+// layer, as melonDS's 3D renderer hands each line to the 2D (6-bit colour, 5-bit alpha in bits 24-28).
+//
+// The GPU reads it as one block of bytes (compose.cpp), at the offsets of these fields.
+#pragma once
+
+#include <cstdint>
+
+#include "line_state.hpp"
+
+namespace gpu2d {
+
+struct FrameData {
+    FrameLines lines;
+    uint8_t palette[2048];       // standard palettes: BG A, OBJ A, BG B, OBJ B (512 bytes each)
+    uint8_t oam[2048];           // OAM A, OAM B
+    uint8_t bg_a[512 * 1024];    // VRAMFlat_ABG
+    uint8_t bg_b[128 * 1024];    // VRAMFlat_BBG
+    uint8_t obj_a[256 * 1024];   // VRAMFlat_AOBJ
+    uint8_t obj_b[128 * 1024];   // VRAMFlat_BOBJ
+    uint8_t bg_ext_a[32 * 1024];  // BG extended palettes, 4 slots of 8 KiB
+    uint8_t bg_ext_b[32 * 1024];
+    uint8_t obj_ext_a[8 * 1024];  // OBJ extended palettes
+    uint8_t obj_ext_b[8 * 1024];
+    uint32_t out3d[192 * 256];
+    uint64_t frame;              // which frame (Stats::frames when it ended)
+};
+
+}  // namespace gpu2d

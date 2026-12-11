@@ -26,6 +26,8 @@ struct EngineLine {
     uint8_t forced_blank;
     uint8_t bg_mosaic_w, bg_mosaic_h, obj_mosaic_w, obj_mosaic_h;
     uint8_t bg_mosaic_y, obj_mosaic_y;
+    uint8_t powered;           // the engine is on (POWCNT1; off, A shows black and B white)
+    uint32_t bg_mosaic_line;   // the BG line mosaic holds (melonDS's BGMosaicLine)
     uint8_t eva, evb, evy;
     uint16_t blendcnt;         // BLDCNT
     uint16_t master_brightness;
@@ -36,6 +38,7 @@ struct FrameLines {
     EngineLine a[192];
     EngineLine b[192];
     uint8_t screen_swap[192];  // POWCNT1 bit 15 per line: engine A on the top screen
+    uint8_t screens_on[192];   // POWCNT1 bit 0 per line: the screens show anything (off, both black)
     uint32_t recorded;         // lines recorded this frame (192 when the frame was whole)
 };
 
