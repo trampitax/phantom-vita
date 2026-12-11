@@ -1,0 +1,42 @@
+// What one 2D engine draws a scanline with: melonDS's GPU2D::Unit state as its software renderer reads it, taken at
+// the same moment (GPU::StartHBlank, after UpdateRegistersPreDraw, when it calls Renderer::DrawScanline).
+//
+// The GPU composes a whole screen from these 192 records at the end of the frame (docs/PLAN.md, GPU step 2), so every
+// register that may change between lines is here: scrolling, affine reference points as they advance, windows as
+// they open and close, blending, brightness. What changes once a frame at most (VRAM, palettes, OAM) is not.
+#pragma once
+
+#include <cstdint>
+
+namespace gpu2d {
+
+struct EngineLine {
+    uint32_t dispcnt;        // DISPCNT
+    uint16_t bgcnt[4];       // BGxCNT
+    uint16_t bg_x[4];        // BGxHOFS
+    uint16_t bg_y[4];        // BGxVOFS
+    int32_t aff_x[2];        // BG2/BG3 affine reference point, as advanced for this line (BGxXRefInternal)
+    int32_t aff_y[2];
+    int16_t pa[2], pb[2], pc[2], pd[2];  // BG2/BG3 affine parameters
+    uint8_t win0[4], win1[4];  // WINx coordinates (x1, x2, y1, y2 as melonDS keeps them)
+    uint8_t wincnt[4];         // WININ (0, 1), WINOUT (2), OBJ window (3)
+    uint8_t win0_active, win1_active;
+    uint8_t layer_enable;      // layers enabled (melonDS applies DISPCNT's enables two lines late)
+    uint8_t obj_enable;
+    uint8_t forced_blank;
+    uint8_t bg_mosaic_w, bg_mosaic_h, obj_mosaic_w, obj_mosaic_h;
+    uint8_t bg_mosaic_y, obj_mosaic_y;
+    uint8_t eva, evb, evy;
+    uint16_t blendcnt;         // BLDCNT
+    uint16_t master_brightness;
+};
+
+// One frame of records, both engines.
+struct FrameLines {
+    EngineLine a[192];
+    EngineLine b[192];
+    uint8_t screen_swap[192];  // POWCNT1 bit 15 per line: engine A on the top screen
+    uint32_t recorded;         // lines recorded this frame (192 when the frame was whole)
+};
+
+}  // namespace gpu2d

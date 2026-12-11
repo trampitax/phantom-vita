@@ -14,7 +14,8 @@
 //   timing 0 (off) or N: time where the frame goes (probes.hpp), one call in N (arm7_timing: the same, its old name);
 //   fps_probe 0|1: upstream's log of how often the game makes a new 3D frame and how busy the ARM9 is;
 //   perf_log 0|1: upstream's perf log (off: on the Vita its line for every slow frame costs ~10 ms a frame);
-//   gpu_display 1|0: the Vita shows the DS screens through vitaGL, every frame (1), or the CPU framebuffer (0).
+//   gpu_display 1|0: the Vita shows the DS screens through vitaGL, every frame (1), or the CPU framebuffer (0);
+//   gpu2d 0|1: melonDS's software renderer (0), or ours recording each line's 2D state while melonDS's draws (1).
 //
 // On the Vita the paths are fixed, under ux0:data/phantom-vita/: rom.nds, bench.state (optional), bench.txt (optional
 // script), azee.sav (optional) and bench.cfg (optional). Each run writes bench-NN-result.txt (summary, with the
@@ -43,6 +44,7 @@
 #include "ntr/runtime.hpp"
 #include "ph_hooks.hpp"
 #include "probes.hpp"
+#include "renderer.hpp"
 #include "ph_temple.hpp"
 #include "ui.hpp"
 
@@ -94,7 +96,9 @@ struct Args {
     // on the Vita that is every frame, and each line a write to the memory card, ~10 ms; hence off by default)
     bool perf_log = false;
     // The Vita's display: 1 through vitaGL (every frame, on a thread of its own), 0 the CPU framebuffer (every 15th)
-    bool gpu_display = true;  // upstream's probe: how often the game makes a new 3D frame (in the log)
+    bool gpu_display = true;
+    // Our melonDS renderer (src/gpu2d): 0 melonDS's software renderer, 1 ours recording each line (melonDS still draws)
+    int gpu2d = 0;  // upstream's probe: how often the game makes a new 3D frame (in the log)
 
     // One key=value setting; false if the key is unknown.
     bool set(const std::string& kv) {
@@ -116,6 +120,7 @@ struct Args {
         else if (k == "fps_probe") fps_probe = v != 0;
         else if (k == "perf_log") perf_log = v != 0;
         else if (k == "gpu_display") gpu_display = v != 0;
+        else if (k == "gpu2d") gpu2d = v;
         else return false;
         return true;
     }
@@ -125,9 +130,9 @@ struct Args {
         char buf[320];
         std::snprintf(buf, sizeof buf,
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
-                      "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d\n",
+                      "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d gpu2d=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
-                      sync_cycles, timing, fps_probe, perf_log, gpu_display);
+                      sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d);
         return buf;
     }
 };
@@ -483,6 +488,7 @@ void* bench_thread(void* p) {
     opt.fps_probe = a.fps_probe;
     ntr::set_render_timing(true);
     bench::probes_timing(a.timing);
+    gpu2d::set_mode(a.gpu2d >= 1 ? gpu2d::Mode::Record : gpu2d::Mode::Off);
 
     phase("Creating the runtime");
     BenchHost host(a, std::move(script), std::move(state));
@@ -499,6 +505,13 @@ void* bench_thread(void* p) {
                   a.cpu_speed, a.threaded ? "threaded" : "single-thread",
                   a.state.empty() ? "none" : a.state.filename().string().c_str(),
                   a.script.empty() ? "none" : a.script.filename().string().c_str());
+    if (a.gpu2d) {
+        const gpu2d::Stats g = gpu2d::stats();
+        char line[160];
+        std::snprintf(line, sizeof line, "gpu2d: %llu frames, %llu whole (192 lines recorded), %llu lines\n",
+                      (unsigned long long)g.frames, (unsigned long long)g.whole_frames, (unsigned long long)g.lines);
+        report += line;
+    }
     report = head + a.describe() + sys_start + report + ui::report() + system_line("end");
     std::fputs(report.c_str(), stderr);
     if (std::FILE* f = std::fopen(a.out.string().c_str(), "w")) {
