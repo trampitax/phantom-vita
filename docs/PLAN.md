@@ -285,6 +285,27 @@ windows, blending, brightness, 3D; (4) the Vita build.
 DSVita (GPL-3.0) is the reference for the GPU passes and their Cg; the code here is written for melonDS's state and
 this runtime, with DSVita credited where its approach is followed.
 
+### Progress, 2026-12-11: (1) to (3) done on the PC
+
+- (1) `src/gpu2d/renderer.cpp`: ours records every line (`EngineLine`), and each line's sprite state when melonDS
+  draws that line's sprites, a line ahead (`ObjLine`). Recording costs nothing measurable (PC, 602 frames).
+- What the lines were drawn with is taken when VBlank starts (`Renderer::VBlank`, VCOUNT 192), not at the frame's
+  end: `FinishFrame` comes after line 262, once the game has already changed VRAM and OAM for the next frame.
+- (2) `gpu2d=2` on the desktop: a surfaceless EGL context (`src/desktop/gl_headless.cpp`) runs our composition
+  (`src/gpu2d/compose.cpp`, GLSL ES 3.00 in `compose_shader.hpp`) on every frame and compares it with melonDS's
+  picture (`src/desktop/gpu2d_check.cpp`). It needs the 3D on the emulation's thread (threaded=0), as it asks melonDS
+  for each 3D line again; the Vita will read the 3D frame whole instead.
+- (3) Composed: the backdrop, text, affine, extended (tiles, 256-colour and direct bitmaps) and large BGs, BG mosaic,
+  sprites (normal, rotscale, bitmap; a quad each, the depth test keeping the pixel melonDS keeps), the OBJ window and
+  windows 0 and 1, the 3D layer, colour effects, master brightness, the screens' power and swap. Not yet: engine A's
+  VRAM and FIFO display modes, display capture, and sprite mosaic exactly (counted when a frame uses them).
+- Result: every pixel of every frame equal to melonDS's, both screens: the bench scene (300 frames, 3D world, HUD,
+  map), and from boot without a state (6600 frames: logos, the intro's water, title, file selection, naming
+  keyboard, Wi-Fi setup).
+
+Next, (4): the same shaders in Cg for vitaGL, the 3D frame read whole, the composition on the present thread, and
+melonDS's software 2D no longer drawing.
+
 ## Upstream policy
 
 `upstream/phantom-tracks` stays an unmodified submodule. Changes the Vita needs before upstream accepts them (or that

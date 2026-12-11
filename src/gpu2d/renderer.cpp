@@ -21,9 +21,12 @@ FrameData g_data[2];      // Mode::Frames
 int g_data_back = 0;
 bool g_have_data = false;
 uint32_t g_3d[192 * 256];  // Mode::Frames: the 3D lines of the frame being recorded
+ObjLine g_obj[2][192];     // each line's sprite records, as last drawn (a frame's line 0 comes before it starts)
+bool g_data_ready = false; // g_data[g_data_back] holds the frame being finished
 
 // What changes at most once a frame, as melonDS's OpenGL renderer takes it: the VRAM banks mapped to each region,
-// flattened (MakeVRAMFlat_*Coherent rebuilds what changed since the last call), then copied.
+// flattened (MakeVRAMFlat_*Coherent rebuilds what changed since the last call), then copied. Taken when VBlank starts:
+// what the frame's lines were drawn with (a game changes them during VBlank, for the next frame).
 void take(melonDS::GPU& gpu, FrameData& d) {
     auto abg = gpu.VRAMDirty_ABG.DeriveState(gpu.VRAMMap_ABG, gpu);
     gpu.MakeVRAMFlat_ABGCoherent(abg);
@@ -98,6 +101,13 @@ public:
     melonDS::Renderer3D& rend3d() { return *Rend3D; }
 };
 
+void record_obj(ObjLine& o, const melonDS::GPU2D& u) {
+    o.dispcnt = u.DispCnt;
+    o.mosaic_line = u.OBJMosaicLine;
+    o.enable = u.OBJEnable;
+    o.powered = u.Enabled;
+}
+
 // Hands every call to melonDS's software renderer, recording each line on the way.
 class Renderer final : public melonDS::Renderer {
 public:
@@ -128,13 +138,32 @@ public:
         if (v < 192 && g_mode == Mode::Frames)
             std::memcpy(&g_3d[v * 256], soft_->rend3d().GetLine(int(v)), 256 * sizeof(uint32_t));
     }
-    void DrawSprites(melonDS::u32 line) override { soft_->DrawSprites(line); }
+    void DrawSprites(melonDS::u32 line) override {
+        if (line < 192) {
+            record_obj(g_obj[0][line], GPU.GPU2D_A);
+            record_obj(g_obj[1][line], GPU.GPU2D_B);
+        }
+        soft_->DrawSprites(line);
+    }
 
     void Start3DRendering() override { soft_->Start3DRendering(); }
     void Finish3DRendering() override { soft_->Finish3DRendering(); }
     void Restart3DRendering() override { soft_->Restart3DRendering(); }
 
-    void VBlank() override { soft_->VBlank(); }
+    // The start of VBlank (VCOUNT 192): the frame's lines are drawn; Mode::Frames takes what they were drawn with.
+    void VBlank() override {
+        g_data_ready = false;
+        if (g_mode == Mode::Frames && g_frames[g_back].recorded >= 192) {
+            FrameData& d = g_data[g_data_back];
+            d.lines = g_frames[g_back];
+            std::memcpy(d.lines.obj_a, g_obj[0], sizeof d.lines.obj_a);
+            std::memcpy(d.lines.obj_b, g_obj[1], sizeof d.lines.obj_b);
+            take(GPU, d);
+            std::memcpy(d.out3d, g_3d, sizeof d.out3d);
+            g_data_ready = true;
+        }
+        soft_->VBlank();
+    }
     void VBlankEnd() override { soft_->VBlankEnd(); }
 
     void AllocCapture(melonDS::u32 bank, melonDS::u32 start, melonDS::u32 len) override { soft_->AllocCapture(bank, start, len); }
@@ -149,18 +178,15 @@ public:
         g_stats.frames++;
         if (g_frames[g_back].recorded >= 192) {
             g_stats.whole_frames++;
-            if (g_mode == Mode::Frames) {
-                FrameData& d = g_data[g_data_back];
-                d.lines = g_frames[g_back];
-                take(GPU, d);
-                std::memcpy(d.out3d, g_3d, sizeof d.out3d);
-                d.frame = g_stats.frames;
+            if (g_data_ready) {
+                g_data[g_data_back].frame = g_stats.frames;
                 g_data_back ^= 1;
                 g_have_data = true;
             }
             g_back ^= 1;
             g_have_last = true;
         }
+        g_data_ready = false;
         g_frames[g_back].recorded = 0;
         soft_->SwapBuffers();
     }

@@ -1,9 +1,16 @@
-// The composition shader (compose.hpp), GLSL ES 3.00. compose.cpp puts in front of it the #defines that say where
-// each field is in the block of bytes (OFF_*: FrameData's fields, L_*: EngineLine's, SZ_LINE: an EngineLine).
+// The composition shaders (compose.hpp), GLSL ES 3.00. compose.cpp puts in front of each the #defines that say where
+// each field is in the block of bytes (OFF_*: FrameData's fields, L_*: EngineLine's, O_*: ObjLine's, SZ_*: sizes),
+// then kComposeCommon.
+//
+// Two passes. The sprite pass draws each sprite as a quad (built on the CPU from OAM: compose.cpp) into a picture of
+// melonDS's sprite line buffers (OBJLine, a 32-bit value a pixel as RGBA8), its depth being BG priority * 128 + sprite
+// number, so the depth test keeps the pixel melonDS's DrawSpritePixel keeps; OBJ-window sprites, in a pass of their
+// own, into a picture of OBJWindow. The composition pass then works out each pixel of both engines.
 //
 // Each function follows the melonDS code it is named after, in integers as melonDS does: the colour is 6 bits a
 // channel (r | g << 8 | b << 16), and bits 24-31 carry what drew it (BG n: 1 << n, backdrop 0x20, 3D 0x40 with its
-// alpha in bits 24-28, sprites 0x80), which the colour effects read.
+// alpha in bits 24-28, sprites 0x80 semi-transparent or 0x10, bitmap sprites 0xC0 with their alpha), which the colour
+// effects read.
 #pragma once
 
 namespace gpu2d {
@@ -16,19 +23,199 @@ void main() {
 }
 )";
 
-inline constexpr const char* kComposeFragment = R"(
+inline constexpr const char* kComposeCommon = R"(
 precision highp float;
 precision highp int;
 precision highp usampler2D;
 
 uniform usampler2D u_mem;  // the FrameData, 1024 bytes a row
-out vec4 o_color;
 
 uint rd8(uint a) { return texelFetch(u_mem, ivec2(int(a & 1023u), int(a >> 10)), 0).r; }
 uint rd16(uint a) { return rd8(a) | (rd8(a + 1u) << 8); }
 uint rd32(uint a) { return rd16(a) | (rd16(a + 2u) << 16); }
+uint sext16(uint v) { return (v & 0x8000u) != 0u ? v | 0xFFFF0000u : v; }
+
+// a 32-bit value in an RGBA8 picture, and back
+vec4 pack32(uint v) {
+    return vec4(float(v & 0xFFu), float((v >> 8) & 0xFFu), float((v >> 16) & 0xFFu), float(v >> 24)) / 255.0;
+}
+uint unpack32(vec4 c) {
+    uvec4 b = uvec4(c * 255.0 + 0.5);
+    return b.r | (b.g << 8) | (b.b << 16) | (b.a << 24);
+}
+)";
+
+// The sprite pass: one quad a sprite, in target pixels (engine A's lines in rows 0-191, B's in 192-383), with its
+// depth and which sprite it is (engine * 128 + number).
+inline constexpr const char* kSpriteVertex = R"(
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in uint a_id;
+flat out uint v_id;
+void main() {
+    v_id = a_id;
+    gl_Position = vec4(a_pos.x / 128.0 - 1.0, a_pos.y / 192.0 - 1.0, a_pos.z * 2.0 - 1.0, 1.0);
+}
+)";
+
+// SoftRenderer2D::DrawSprites, DrawSprite_Normal, DrawSprite_Rotscale and DrawSpritePixel, for one pixel of one
+// sprite: the OBJLine value it puts there, or OBJWindow's (u_window), or nothing (discard) where it is transparent.
+inline constexpr const char* kSpriteFragment = R"(
+flat in uint v_id;
+uniform uint u_window;
+out vec4 o_color;
+
+const uint kWidth[16] = uint[16](8u, 16u, 8u, 8u, 16u, 32u, 8u, 8u, 32u, 32u, 16u, 8u, 64u, 64u, 32u, 8u);
+const uint kHeight[16] = uint[16](8u, 8u, 16u, 8u, 16u, 8u, 32u, 8u, 32u, 16u, 32u, 8u, 64u, 32u, 64u, 8u);
+
+void main() {
+    uint x = uint(gl_FragCoord.x);
+    uint row = uint(gl_FragCoord.y);
+    uint engine = row / 192u;
+    uint line = row % 192u;
+    uint num = v_id & 127u;
+    uint orec = (engine == 0u ? OFF_OBJ_LINES_A : OFF_OBJ_LINES_B) + line * SZ_OBJ_LINE;
+    if (rd8(orec + O_ENABLE) == 0u || rd8(orec + O_POWERED) == 0u) discard;
+    uint dispcnt = rd32(orec + O_DISPCNT);
+    uint vram = engine == 0u ? OFF_OBJ_A : OFF_OBJ_B;
+    uint mask = engine == 0u ? 0x3FFFFu : 0x1FFFFu;
+
+    uint oam = OFF_OAM + engine * 0x400u + num * 8u;
+    uint attr0 = rd16(oam), attr1 = rd16(oam + 2u), attr2 = rd16(oam + 4u);
+    uint sprtype = (attr0 >> 8) & 3u;
+    bool window = ((attr0 >> 10) & 3u) == 2u;
+    uint sizeparam = (attr0 >> 14) | ((attr1 & 0xC000u) >> 12);
+    uint width = kWidth[sizeparam], height = kHeight[sizeparam];
+    uint boundwidth = width, boundheight = height;
+    if (sprtype == 3u) {
+        boundwidth <<= 1;
+        boundheight <<= 1;
+    }
+    uint ypos = attr0 & 0xFFu;
+    if (((line - ypos) & 0xFFu) >= boundheight) discard;
+    int xpos = int(attr1 & 0x1FFu) - ((attr1 & 0x100u) != 0u ? 512 : 0);
+    if ((attr0 & 0x1000u) != 0u && !window) {
+        ypos = (rd32(orec + O_MOSAIC_LINE) - ypos) & 0xFFu;
+        if (ypos >= boundheight) ypos = 0u;
+    } else {
+        ypos = (line - ypos) & 0xFFu;
+    }
+    uint xoff = uint(int(x) - xpos);
+
+    uint pixelattr = ((attr2 & 0x0C00u) << 6) | 0x80000u | 0x40000u;  // BG priority, OBJ_IsSprite, OBJ_IsOpaque
+    uint tilenum = attr2 & 0x03FFu;
+    uint spritemode = window ? 0u : ((attr0 >> 10) & 3u);
+    if ((attr0 & 0x1000u) != 0u && !window) pixelattr |= 0x100000u;  // OBJ_Mosaic
+
+    bool opaque = false;
+    uint color = 0u;
+    if (spritemode == 3u) {
+        // bitmap sprite
+        uint alpha = attr2 >> 12;
+        if (alpha == 0u || (dispcnt & 0x60u) == 0x60u) discard;
+        alpha++;
+        pixelattr |= 0xC0000000u | (alpha << 24);
+    } else {
+        pixelattr |= spritemode == 1u ? 0x80000000u : 0x10000000u;
+        if (!window) {
+            if ((attr0 & 0x2000u) != 0u) {
+                if ((dispcnt & 0x80000000u) == 0u) pixelattr |= 0x1000u;  // OBJ_StandardPal
+                else pixelattr |= (attr2 & 0xF000u) >> 4;
+            } else {
+                pixelattr |= 0x1000u | ((attr2 & 0xF000u) >> 8);
+            }
+        }
+    }
+
+    if ((sprtype & 1u) != 0u) {
+        // DrawSprite_Rotscale
+        uint rp = OFF_OAM + engine * 0x400u + ((attr1 >> 9) & 0x1Fu) * 32u + 6u;
+        int rotA = int(sext16(rd16(rp))), rotB = int(sext16(rd16(rp + 8u)));
+        int rotC = int(sext16(rd16(rp + 16u))), rotD = int(sext16(rd16(rp + 24u)));
+        int cx = int(boundwidth >> 1), cy = int(boundheight >> 1);
+        int rotX = (int(xoff) - cx) * rotA + (int(ypos) - cy) * rotB + int(width << 7);
+        int rotY = (int(xoff) - cx) * rotC + (int(ypos) - cy) * rotD + int(height << 7);
+        if (uint(rotX) >= (width << 8) || uint(rotY) >= (height << 8)) discard;
+        uint rx = uint(rotX), ry = uint(rotY);
+        if (spritemode == 3u) {
+            uint pixelsaddr, ytilefactor;
+            if ((dispcnt & 0x40u) != 0u) {
+                pixelsaddr = tilenum << (7u + ((dispcnt >> 22) & 1u));
+                ytilefactor = width * 2u;
+            } else if ((dispcnt & 0x20u) != 0u) {
+                pixelsaddr = ((tilenum & 0x01Fu) << 4) + ((tilenum & 0x3E0u) << 7);
+                ytilefactor = 256u * 2u;
+            } else {
+                pixelsaddr = ((tilenum & 0x00Fu) << 4) + ((tilenum & 0x3F0u) << 7);
+                ytilefactor = 128u * 2u;
+            }
+            color = rd16(vram + ((pixelsaddr + (ry >> 8) * ytilefactor + ((rx >> 8) << 1)) & mask));
+            opaque = (color & 0x8000u) != 0u;
+        } else {
+            uint pixelsaddr = tilenum;
+            uint ytilefactor;
+            if ((dispcnt & 0x10u) != 0u) {
+                pixelsaddr <<= (dispcnt >> 20) & 3u;
+                ytilefactor = (width >> 3) << ((attr0 & 0x2000u) != 0u ? 1u : 0u);
+            } else {
+                ytilefactor = 0x20u;
+            }
+            ytilefactor <<= 5;
+            pixelsaddr <<= 5;
+            if ((attr0 & 0x2000u) != 0u) {
+                color = rd8(vram + ((pixelsaddr + (ry >> 11) * ytilefactor + ((ry & 0x700u) >> 5) + (rx >> 11) * 64u +
+                                     ((rx & 0x700u) >> 8)) & mask));
+            } else {
+                color = rd8(vram + ((pixelsaddr + (ry >> 11) * ytilefactor + ((ry & 0x700u) >> 6) + (rx >> 11) * 32u +
+                                     ((rx & 0x700u) >> 9)) & mask));
+                color = (rx & 0x100u) != 0u ? color >> 4 : color & 0x0Fu;
+            }
+            opaque = color != 0u;
+        }
+    } else {
+        // DrawSprite_Normal
+        if ((attr1 & 0x2000u) != 0u) ypos = height - 1u - ypos;  // flipped vertically
+        uint col = (attr1 & 0x1000u) != 0u ? width - 1u - xoff : xoff;  // flipped horizontally
+        if (spritemode == 3u) {
+            uint pixelsaddr;
+            if ((dispcnt & 0x40u) != 0u) {
+                pixelsaddr = (tilenum << (7u + ((dispcnt >> 22) & 1u))) + ypos * width * 2u;
+            } else if ((dispcnt & 0x20u) != 0u) {
+                pixelsaddr = ((tilenum & 0x01Fu) << 4) + ((tilenum & 0x3E0u) << 7) + ypos * 256u * 2u;
+            } else {
+                pixelsaddr = ((tilenum & 0x00Fu) << 4) + ((tilenum & 0x3F0u) << 7) + ypos * 128u * 2u;
+            }
+            color = rd16(vram + ((pixelsaddr + col * 2u) & mask));
+            opaque = (color & 0x8000u) != 0u;
+        } else {
+            uint pixelsaddr = tilenum;
+            if ((dispcnt & 0x10u) != 0u) {
+                pixelsaddr <<= (dispcnt >> 20) & 3u;
+                pixelsaddr += ((ypos >> 3) * (width >> 3)) << ((attr0 & 0x2000u) != 0u ? 1u : 0u);
+            } else {
+                pixelsaddr += (ypos >> 3) * 0x20u;
+            }
+            pixelsaddr <<= 5;
+            if ((attr0 & 0x2000u) != 0u) {
+                color = rd8(vram + ((pixelsaddr + ((ypos & 7u) << 3) + ((col >> 3) << 6) + (col & 7u)) & mask));
+            } else {
+                color = rd8(vram + ((pixelsaddr + ((ypos & 7u) << 2) + ((col >> 3) << 5) + ((col & 7u) >> 1)) & mask));
+                color = (col & 1u) != 0u ? color >> 4 : color & 0x0Fu;
+            }
+            opaque = color != 0u;
+        }
+    }
+    if (!opaque) discard;
+    o_color = u_window != 0u ? vec4(1.0) : pack32(color | pixelattr);
+}
+)";
+
+inline constexpr const char* kComposeFragment = R"(
+uniform sampler2D u_obj;     // the sprite pass: OBJLine
+uniform sampler2D u_objwin;  // and OBJWindow
+out vec4 o_color;
 
 uint g_engine;  // 0 A, 1 B
+uint g_row;     // the target's row: engine * 192 + line
 uint g_rec;     // this line's EngineLine
 uint g_vram;    // this engine's BG VRAM, and its mask
 uint g_mask;
@@ -100,7 +287,8 @@ bool window_in(uint x, uint x1, uint x2, uint act) {
 uint window_mask(uint x, uint dispcnt) {
     if ((dispcnt & 0xE000u) == 0u) return 0xFFu;
     uint m = L8(L_WINCNT + 2u);
-    // (the OBJ window, bit 15, needs the sprites)
+    if ((dispcnt & 0x8000u) != 0u && texelFetch(u_objwin, ivec2(int(x), int(g_row)), 0).r > 0.5)
+        m = L8(L_WINCNT + 3u);
     if ((dispcnt & 0x4000u) != 0u && window_in(x, L8(L_WIN1 + 0u), L8(L_WIN1 + 1u), L8(L_WIN1_ACTIVE)))
         m = L8(L_WINCNT + 1u);
     if ((dispcnt & 0x2000u) != 0u && window_in(x, L8(L_WIN0 + 0u), L8(L_WIN0 + 1u), L8(L_WIN0_ACTIVE)))
@@ -169,25 +357,162 @@ void put(uint val) {
     g_val1 = val;
 }
 
-// One BG, of the kind the BG mode makes it (DrawScanlineBGMode*); the kinds not composed yet draw nothing.
-void draw_bg(uint bg, uint x, uint line, uint dispcnt, uint wmask) {
-    uint mode = dispcnt & 7u;
-    bool text;
-    if (bg == 3u) text = mode == 0u;
-    else if (bg == 2u) text = mode == 0u || mode == 1u || mode == 3u;
-    else if (bg == 1u) text = mode != 6u;
-    else {
-        if (g_engine == 0u && (dispcnt & 8u) != 0u) {
-            // DrawBG_3D
-            uint c = rd32(OFF_OUT3D + (line * 256u + x) * 4u);
-            if ((c >> 24) != 0u && (wmask & 1u) != 0u) put(c | 0x40000000u);
-            return;
-        }
-        text = mode != 6u;
+// The affine BGs' point for a pixel: the line's reference point, advanced by PA and PC a pixel (with mosaic, to the
+// pixel the mosaic holds: as melonDS's finalX = rotX - im * rotA).
+void affine_point(uint bg, uint x, out uint fx, out uint fy) {
+    uint i = bg - 2u;
+    uint bgcnt = L16(L_BGCNT + bg * 2u);
+    uint mosaic_w = L8(L_BG_MOSAIC_W);
+    if ((bgcnt & 0x40u) != 0u && mosaic_w > 0u) x -= x % (mosaic_w + 1u);
+    fx = L32(L_AFF_X + i * 4u) + x * sext16(L16(L_PA + i * 2u));
+    fy = L32(L_AFF_Y + i * 4u) + x * sext16(L16(L_PC + i * 2u));
+}
+
+// SoftRenderer2D::DrawBG_Affine, for one pixel
+bool DrawBG_Affine(uint bg, uint x, uint dispcnt, out uint col) {
+    uint bgcnt = L16(L_BGCNT + bg * 2u);
+    uint size = (bgcnt >> 14) & 3u;
+    uint coordmask = (0x07800u << size) | 0x07800u;
+    uint yshift = 7u + size - 3u;
+    uint overflowmask = (bgcnt & 0x2000u) != 0u ? 0u : ~(coordmask | 0x7FFu);
+    uint tileset = (bgcnt & 0x003Cu) << 12;
+    uint tilemap = (bgcnt & 0x1F00u) << 3;
+    if (g_engine == 0u) {
+        tileset += (dispcnt & 0x07000000u) >> 8;
+        tilemap += (dispcnt & 0x38000000u) >> 11;
     }
+    uint fx, fy;
+    affine_point(bg, x, fx, fy);
+    if (((fx | fy) & overflowmask) != 0u) return false;
+    uint tile = rd8(g_vram + ((tilemap + (((fy & coordmask) >> 11) << yshift) + ((fx & coordmask) >> 11)) & g_mask));
+    uint color = rd8(g_vram + ((tileset + (tile << 6) + (((fy >> 8) & 7u) << 3) + ((fx >> 8) & 7u)) & g_mask));
+    if (color == 0u) return false;
+    col = rd16(OFF_PALETTE + g_engine * 0x400u + color * 2u);
+    return true;
+}
+
+// SoftRenderer2D::DrawBG_Extended, for one pixel
+bool DrawBG_Extended(uint bg, uint x, uint dispcnt, out uint col) {
+    uint bgcnt = L16(L_BGCNT + bg * 2u);
+    uint size = (bgcnt >> 14) & 3u;
+    uint fx, fy;
+    affine_point(bg, x, fx, fy);
+    if ((bgcnt & 0x80u) != 0u) {
+        // bitmap
+        uint xmask, ymask, yshift;
+        if (size == 0u) { xmask = 0x07FFFu; ymask = 0x07FFFu; yshift = 7u; }
+        else if (size == 1u) { xmask = 0x0FFFFu; ymask = 0x0FFFFu; yshift = 8u; }
+        else if (size == 2u) { xmask = 0x1FFFFu; ymask = 0x0FFFFu; yshift = 9u; }
+        else { xmask = 0x1FFFFu; ymask = 0x1FFFFu; yshift = 9u; }
+        if ((bgcnt & 0x2000u) == 0u && ((fx & ~xmask) != 0u || (fy & ~ymask) != 0u)) return false;
+        uint tilemap = (bgcnt & 0x1F00u) << 6;
+        if ((bgcnt & 4u) != 0u) {
+            // direct colour
+            uint c = rd16(g_vram + ((tilemap + (((((fy & ymask) >> 8) << yshift) + ((fx & xmask) >> 8)) << 1)) & g_mask));
+            if ((c & 0x8000u) == 0u) return false;
+            col = c & 0x7FFFu;
+            return true;
+        }
+        uint color = rd8(g_vram + ((tilemap + (((fy & ymask) >> 8) << yshift) + ((fx & xmask) >> 8)) & g_mask));
+        if (color == 0u) return false;
+        col = rd16(OFF_PALETTE + g_engine * 0x400u + color * 2u);
+        return true;
+    }
+    // affine tiles with 16-bit entries (flips, extended palettes)
+    uint coordmask = (0x07800u << size) | 0x07800u;
+    uint yshift = 7u + size - 3u;
+    uint overflowmask = (bgcnt & 0x2000u) != 0u ? 0u : ~(coordmask | 0x7FFu);
+    if (((fx | fy) & overflowmask) != 0u) return false;
+    uint tileset = (bgcnt & 0x003Cu) << 12;
+    uint tilemap = (bgcnt & 0x1F00u) << 3;
+    if (g_engine == 0u) {
+        tileset += (dispcnt & 0x07000000u) >> 8;
+        tilemap += (dispcnt & 0x38000000u) >> 11;
+    }
+    uint tile = rd16(g_vram + ((tilemap + (((((fy & coordmask) >> 11) << yshift) + ((fx & coordmask) >> 11)) << 1)) & g_mask));
+    uint tx = (fx >> 8) & 7u, ty = (fy >> 8) & 7u;
+    if ((tile & 0x400u) != 0u) tx = 7u - tx;
+    if ((tile & 0x800u) != 0u) ty = 7u - ty;
+    uint color = rd8(g_vram + ((tileset + ((tile & 0x03FFu) << 6) + (ty << 3) + tx) & g_mask));
+    if (color == 0u) return false;
+    uint pal = (dispcnt & 0x40000000u) != 0u
+        ? (g_engine == 0u ? OFF_BG_EXT_A : OFF_BG_EXT_B) + bg * 8192u + (tile >> 12) * 512u
+        : OFF_PALETTE + g_engine * 0x400u;
+    col = rd16(pal + color * 2u);
+    return true;
+}
+
+// SoftRenderer2D::DrawBG_Large (BG2), for one pixel
+bool DrawBG_Large(uint x, out uint col) {
+    uint bgcnt = L16(L_BGCNT + 4u);
+    uint size = (bgcnt >> 14) & 3u;
+    uint xmask, ymask, yshift;
+    if (size == 0u) { xmask = 0x1FFFFu; ymask = 0x3FFFFu; yshift = 9u; }
+    else if (size == 1u) { xmask = 0x3FFFFu; ymask = 0x1FFFFu; yshift = 10u; }
+    else if (size == 2u) { xmask = 0x1FFFFu; ymask = 0x0FFFFu; yshift = 9u; }
+    else { xmask = 0x1FFFFu; ymask = 0x1FFFFu; yshift = 9u; }
+    uint fx, fy;
+    affine_point(2u, x, fx, fy);
+    if ((bgcnt & 0x2000u) == 0u && ((fx & ~xmask) != 0u || (fy & ~ymask) != 0u)) return false;
+    uint color = rd8(g_vram + (((((fy & ymask) >> 8) << yshift) + ((fx & xmask) >> 8)) & g_mask));
+    if (color == 0u) return false;
+    col = rd16(OFF_PALETTE + g_engine * 0x400u + color * 2u);
+    return true;
+}
+
+// What the BG mode makes each BG (DrawScanlineBGMode*): 0 nothing, 1 text, 2 affine, 3 extended, 4 large, 5 the 3D.
+uint bg_kind(uint bg, uint mode, uint dispcnt) {
+    if (bg == 3u) return mode == 0u ? 1u : mode <= 2u ? 2u : mode <= 5u ? 3u : 0u;
+    if (bg == 2u) return mode == 0u || mode == 1u || mode == 3u ? 1u : mode == 2u || mode == 4u ? 2u
+                       : mode == 5u ? 3u : mode == 6u ? 4u : 0u;
+    if (bg == 1u) return mode == 6u ? 0u : 1u;
+    if (g_engine == 0u && (dispcnt & 8u) != 0u) return 5u;
+    return mode == 6u ? 0u : 1u;
+}
+
+void draw_bg(uint bg, uint x, uint line, uint dispcnt, uint wmask) {
+    uint kind = bg_kind(bg, dispcnt & 7u, dispcnt);
+    if (kind == 0u) return;
+    if (kind == 5u) {
+        // DrawBG_3D
+        uint c = rd32(OFF_OUT3D + (line * 256u + x) * 4u);
+        if ((c >> 24) != 0u && (wmask & 1u) != 0u) put(c | 0x40000000u);
+        return;
+    }
+    if ((wmask & (1u << bg)) == 0u) return;
     uint col;
-    if (text && (wmask & (1u << bg)) != 0u && DrawBG_Text(bg, x, line, dispcnt, col))
-        put(color6(col) | (0x01000000u << bg));
+    bool drawn;
+    if (kind == 1u) drawn = DrawBG_Text(bg, x, line, dispcnt, col);
+    else if (kind == 2u) drawn = DrawBG_Affine(bg, x, dispcnt, col);
+    else if (kind == 3u) drawn = DrawBG_Extended(bg, x, dispcnt, col);
+    else drawn = DrawBG_Large(x, col);
+    if (drawn) put(color6(col) | (0x01000000u << bg));
+}
+
+// The sprite line's pixel at x (OBJLine), after SoftRenderer2D::ApplySpriteMosaicX: within each run of mosaic width,
+// a pixel keeps the one latched before it unless it breaks the run.
+uint obj_at(uint x) { return unpack32(texelFetch(u_obj, ivec2(int(x), int(g_row)), 0)); }
+uint obj_pixel(uint x) {
+    uint mosw = L8(L_OBJ_MOSAIC_W);
+    if (mosw == 0u) return obj_at(x);
+    uint start = x - x % (mosw + 1u);
+    uint latch = obj_at(start);
+    for (uint i = start + 1u; i <= x; i++) {
+        uint cur = obj_at(i);
+        if ((cur & 0x100000u) == 0u || (latch & 0x100000u) == 0u || (cur & 0x30000u) < (latch & 0x30000u))
+            latch = cur;
+    }
+    return latch;
+}
+
+// SoftRenderer2D::InterleaveSprites, for one pixel
+void interleave_sprites(uint prio, uint pixel, uint wmask) {
+    if ((pixel & 0x70000u) != ((prio << 16) | 0x40000u) || (wmask & 0x10u) == 0u) return;
+    uint color;
+    if ((pixel & 0x8000u) != 0u) color = pixel & 0x7FFFu;
+    else if ((pixel & 0x1000u) != 0u) color = rd16(OFF_PALETTE + (g_engine == 0u ? 0x200u : 0x600u) + (pixel & 0xFFu) * 2u);
+    else color = rd16((g_engine == 0u ? OFF_OBJ_EXT_A : OFF_OBJ_EXT_B) + (pixel & 0xFFFu) * 2u);
+    put(color6(color) | (pixel & 0xFF000000u));
 }
 
 // SoftRenderer2D::ColorComposite
@@ -245,17 +570,16 @@ uint DrawScanline_BGOBJ(uint x, uint line, uint dispcnt) {
     g_val1 = color6(rd16(OFF_PALETTE + g_engine * 0x400u)) | 0x20000000u;
     g_val2 = 0u;
     uint wmask = window_mask(x, dispcnt);
-    uint mode = dispcnt & 7u;
     uint enable = L8(L_LAYER_ENABLE);
+    uint obj = (enable & 0x10u) != 0u ? obj_pixel(x) : 0u;
     for (int p = 3; p >= 0; p--) {
         uint prio = uint(p);
         for (int b = 3; b >= 0; b--) {
             uint bg = uint(b);
             if ((L16(L_BGCNT + bg * 2u) & 3u) != prio || (enable & (1u << bg)) == 0u) continue;
-            if ((mode == 6u && (bg == 1u || bg == 3u)) || (mode == 7u && bg >= 2u)) continue;
             draw_bg(bg, x, line, dispcnt, wmask);
         }
-        // (the sprites of this priority go here)
+        if (obj != 0u) interleave_sprites(prio, obj, wmask);
     }
     return ColorComposite(g_val1, g_val2, wmask);
 }
@@ -264,6 +588,7 @@ void main() {
     uint x = uint(gl_FragCoord.x);
     uint row = uint(gl_FragCoord.y);
     g_engine = row / 192u;
+    g_row = row;
     uint line = row % 192u;
     g_rec = (g_engine == 0u ? OFF_LINES_A : OFF_LINES_B) + line * SZ_LINE;
     g_vram = g_engine == 0u ? OFF_BG_A : OFF_BG_B;

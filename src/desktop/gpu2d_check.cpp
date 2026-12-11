@@ -13,6 +13,7 @@ namespace desktop {
 struct Gpu2dCheck::Impl {
     std::filesystem::path prefix;
     int dumps_left = 0;
+    int dump_every = 0;
     bool tried = false, ready = false;
     std::string error;
     gpu2d::Composer composer;
@@ -48,9 +49,10 @@ struct Gpu2dCheck::Impl {
     }
 };
 
-Gpu2dCheck::Gpu2dCheck(std::filesystem::path dump_prefix, int dumps) : impl_(new Impl) {
+Gpu2dCheck::Gpu2dCheck(std::filesystem::path dump_prefix, int dumps, int dump_every) : impl_(new Impl) {
     impl_->prefix = std::move(dump_prefix);
     impl_->dumps_left = dumps;
+    impl_->dump_every = dump_every;
 }
 
 Gpu2dCheck::~Gpu2dCheck() {
@@ -77,11 +79,9 @@ void Gpu2dCheck::frame(const uint32_t* top, const uint32_t* bottom) {
     m.compared++;
 
     const gpu2d::Composer::Unsupported u = gpu2d::Composer::unsupported(*d);
-    m.unsupported.sprites += u.sprites;
-    m.unsupported.obj_window += u.obj_window;
-    m.unsupported.bg_modes += u.bg_modes;
     m.unsupported.display_mode += u.display_mode;
-    if (u.sprites || u.obj_window || u.bg_modes || u.display_mode) m.unsupported_frames++;
+    m.unsupported.obj_mosaic += u.obj_mosaic;
+    if (u.display_mode || u.obj_mosaic) m.unsupported_frames++;
 
     // melonDS's lines, per engine: A on the top screen where the line had POWCNT1's swap bit
     const uint32_t* melon[2];
@@ -108,8 +108,9 @@ void Gpu2dCheck::frame(const uint32_t* top, const uint32_t* bottom) {
     }
     melon[0] = &arranged[0];
     melon[1] = &arranged[192 * 256];
-    if ((differs && m.dumps_left > 0) || m.compared == 1) {
-        if (differs) m.dumps_left--;
+    const bool due = m.compared == 1 || (m.dump_every > 0 && m.compared % uint64_t(m.dump_every) == 0);
+    if ((differs && m.dumps_left > 0) || due) {
+        if (differs && m.dumps_left > 0) m.dumps_left--;
         m.dump(d->frame, melon);
     }
 }
@@ -127,14 +128,13 @@ std::string Gpu2dCheck::report() const {
                   "gpu2d check: %llu frames, %llu compared (%llu without their data)\n"
                   "  engine A: %llu frames exact, %.3f%% of pixels differ, %.1f lines a frame differ\n"
                   "  engine B: %llu frames exact, %.3f%% of pixels differ, %.1f lines a frame differ\n"
-                  "  not composed yet, lines a frame (both engines): sprites %.1f, OBJ window %.1f, other BG kinds %.1f, "
-                  "display modes %.1f; frames with any: %llu\n",
+                  "  not composed (exactly) yet, lines a frame (both engines): display modes %.1f, sprite mosaic %.1f; "
+                  "frames with any: %llu\n",
                   (unsigned long long)m.frames, (unsigned long long)m.compared, (unsigned long long)m.skipped,
                   (unsigned long long)m.exact[0], px ? 100.0 * double(m.bad_pixels[0]) / px : 0.0,
                   double(m.bad_lines[0]) / n, (unsigned long long)m.exact[1],
                   px ? 100.0 * double(m.bad_pixels[1]) / px : 0.0, double(m.bad_lines[1]) / n,
-                  double(m.unsupported.sprites) / n, double(m.unsupported.obj_window) / n,
-                  double(m.unsupported.bg_modes) / n, double(m.unsupported.display_mode) / n,
+                  double(m.unsupported.display_mode) / n, double(m.unsupported.obj_mosaic) / n,
                   (unsigned long long)m.unsupported_frames);
     return buf;
 }

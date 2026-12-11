@@ -18,7 +18,8 @@
 //   gpu2d 0|1|2: melonDS's software renderer (0), or ours recording each line's 2D state while melonDS's draws (1);
 //   2 (desktop): also takes each frame's data, composes it on the GPU and compares it with melonDS's picture
 //   (src/desktop/gpu2d_check.hpp; with the 3D on the emulation's thread, threaded=0, as it asks for each 3D line);
-//   gpu2d_dumps 4: with gpu2d=2, pictures of the first frames that differ (next to the result: <out>-NNNNN.ppm).
+//   gpu2d_dumps 4: with gpu2d=2, pictures of the first frames that differ (next to the result: <out>-NNNNN.ppm);
+//   gpu2d_dump_every 0: and of every Nth frame (0: none).
 //
 // On the Vita the paths are fixed, under ux0:data/phantom-vita/: rom.nds, bench.state (optional), bench.txt (optional
 // script), azee.sav (optional) and bench.cfg (optional). Each run writes bench-NN-result.txt (summary, with the
@@ -108,6 +109,7 @@ struct Args {
     // 2: also compose each frame on the GPU and compare (desktop)
     int gpu2d = 0;
     int gpu2d_dumps = 4;
+    int gpu2d_dump_every = 0;
 
     // One key=value setting; false if the key is unknown.
     bool set(const std::string& kv) {
@@ -131,6 +133,7 @@ struct Args {
         else if (k == "gpu_display") gpu_display = v != 0;
         else if (k == "gpu2d") gpu2d = v;
         else if (k == "gpu2d_dumps") gpu2d_dumps = v;
+        else if (k == "gpu2d_dump_every") gpu2d_dump_every = v;
         else return false;
         return true;
     }
@@ -271,7 +274,8 @@ public:
         if (a.gpu2d >= 2) {
             fs::path prefix = a.out;
             prefix.replace_extension();
-            check_ = std::make_unique<desktop::Gpu2dCheck>(prefix.string() + "-gpu2d", a.gpu2d_dumps);
+            check_ = std::make_unique<desktop::Gpu2dCheck>(prefix.string() + "-gpu2d", a.gpu2d_dumps,
+                                                            a.gpu2d_dump_every);
         }
 #endif
     }
