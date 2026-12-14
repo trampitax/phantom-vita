@@ -147,4 +147,9 @@ if(NOT VITA)
   target_include_directories(ph_bench PRIVATE src/desktop)
   target_compile_definitions(ph_bench PRIVATE PH_GPU2D_HARNESS=1)
   target_link_libraries(ph_bench PRIVATE EGL GLESv2)
+
+  # A frame the Vita composed (gpu2d=3 with gpu2d_dumps), composed again here and set beside it, picture by picture.
+  add_executable(gpu2d_replay src/desktop/gpu2d_replay.cpp src/gpu2d/compose.cpp src/desktop/gl_headless.cpp)
+  target_include_directories(gpu2d_replay PRIVATE src/gpu2d src/desktop)
+  target_link_libraries(gpu2d_replay PRIVATE EGL GLESv2)
 endif()

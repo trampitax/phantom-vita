@@ -36,6 +36,11 @@ public:
     unsigned texture() const { return color_; }
     // The desktop: the composed pixels, as melonDS's (0xAARRGGBB), 256 per line, 384 lines.
     void read(std::vector<uint32_t>& out);
+    // Every picture of the last composition, as glReadPixels gives it (RGBA bytes, 256x384 each), one after another
+    // in kTargetNames' order: to set a frame composed on the Vita beside the desktop's (tools/gpu2d_replay).
+    static constexpr int kTargets = 7;
+    static constexpr const char* kTargetNames[kTargets] = {"color", "obj", "objwin", "bg0", "bg1", "bg2", "bg3"};
+    void read_targets(std::vector<uint8_t>& out);
 
     // What in this frame's records the shader does not compose yet: lines of each engine using it.
     struct Unsupported {

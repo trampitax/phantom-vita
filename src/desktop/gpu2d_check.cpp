@@ -112,6 +112,16 @@ void Gpu2dCheck::frame(const uint32_t* top, const uint32_t* bottom) {
     if ((differs && m.dumps_left > 0) || due) {
         if (differs && m.dumps_left > 0) m.dumps_left--;
         m.dump(d->frame, melon);
+        // and as the Vita writes a frame it composed (gpu2d_replay reads either)
+        char name[32];
+        std::snprintf(name, sizeof name, "-%05llu.bin", static_cast<unsigned long long>(d->frame));
+        if (FILE* f = std::fopen((m.prefix.string() + name).c_str(), "wb")) {
+            std::vector<uint8_t> targets;
+            m.composer.read_targets(targets);
+            std::fwrite(d, sizeof *d, 1, f);
+            std::fwrite(targets.data(), targets.size(), 1, f);
+            std::fclose(f);
+        }
     }
 }
 

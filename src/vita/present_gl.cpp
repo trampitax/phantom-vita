@@ -7,6 +7,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
 
 #include "compose.hpp"
 #include "renderer.hpp"
@@ -37,6 +39,24 @@ gpu2d::Composer g_composer;
 bool g_composer_ok = false;
 int g_top_engine = 0;  // which engine's lines go on the top screen (POWCNT1's swap bit, as line 0 had it)
 uint64_t g_compose_us = 0;
+int g_dumps_left = 0, g_dump_every = 300;
+std::string g_dump_prefix;
+std::vector<uint8_t> g_dump_targets;
+
+// A frame as composed, to the card (set_compose's dumps).
+void dump_frame(const gpu2d::FrameData& d) {
+    glFinish();
+    g_composer.read_targets(g_dump_targets);
+    char name[32];
+    std::snprintf(name, sizeof name, "-%05lu.bin", static_cast<unsigned long>(d.frame));
+    const std::string path = g_dump_prefix + name;
+    FILE* f = std::fopen(path.c_str(), "wb");
+    const bool ok = f && std::fwrite(&d, sizeof d, 1, f) == 1 &&
+                    std::fwrite(g_dump_targets.data(), g_dump_targets.size(), 1, f) == 1;
+    if (f) std::fclose(f);
+    std::fprintf(stderr, "present: frame %lu %s %s\n", static_cast<unsigned long>(d.frame),
+                 ok ? "written to" : "could not be written to", path.c_str());
+}
 
 const uint32_t* g_panel = nullptr;
 std::atomic<bool>* g_panel_dirty = nullptr;
@@ -243,6 +263,10 @@ int thread_main(SceSize, void*) {
             const gpu2d::FrameData& d = *g_data[g_read];
             if (g_composer_ok) {
                 g_composer.compose(d);
+                if (g_dumps_left > 0 && g_dump_every > 0 && d.frame % uint64_t(g_dump_every) == 0) {
+                    g_dumps_left--;
+                    dump_frame(d);
+                }
                 g_top_engine = d.lines.screen_swap[0] ? 0 : 1;
                 have_frame = true;
             }
@@ -311,9 +335,12 @@ void sink_publish(void*) {
 
 }  // namespace
 
-void set_compose(bool flip) {
+void set_compose(bool flip, int dumps, int every, std::string dump_prefix) {
     g_compose = true;
     g_flip = flip;
+    g_dumps_left = dumps;
+    g_dump_every = every;
+    g_dump_prefix = std::move(dump_prefix);
     for (auto& d : g_data) d = new gpu2d::FrameData();
     gpu2d::Sink sink;
     sink.acquire = &sink_acquire;

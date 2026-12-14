@@ -492,6 +492,18 @@ void Composer::read(std::vector<uint32_t>& out) {
     }
 }
 
+void Composer::read_targets(std::vector<uint8_t>& out) {
+    const size_t size = 256 * 384 * 4;
+    out.resize(kTargets * size);
+    const unsigned fbos[kTargets] = {fbo_, obj_fbo_, objwin_fbo_, bg_fbo_[0], bg_fbo_[1], bg_fbo_[2], bg_fbo_[3]};
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    for (int i = 0; i < kTargets; i++) {
+        glBindFramebuffer(GL_FRAMEBUFFER, fbos[i]);
+        glReadPixels(0, 0, 256, 384, GL_RGBA, GL_UNSIGNED_BYTE, out.data() + i * size);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
 Composer::Unsupported Composer::unsupported(const FrameData& d) {
     Unsupported u;
     for (int e = 0; e < 2; e++) {
