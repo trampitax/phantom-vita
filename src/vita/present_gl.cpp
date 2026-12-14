@@ -8,6 +8,9 @@
 #include <cstdio>
 #include <cstring>
 
+#include "compose.hpp"
+#include "renderer.hpp"
+
 namespace present {
 
 namespace {
@@ -26,6 +29,14 @@ int g_write = 0, g_read = 1;           // each owned by its thread
 std::atomic<int> g_middle{2};          // the waiting slot, | kFresh when it holds a frame not yet shown
 constexpr int kFresh = 4;
 SceUID g_ready = -1;                   // signalled when a frame is put in the middle
+
+// set_compose: the slots hold each frame's 2D data instead, and the present thread composes it.
+bool g_compose = false, g_flip = false;
+gpu2d::FrameData* g_data[3] = {};
+gpu2d::Composer g_composer;
+bool g_composer_ok = false;
+int g_top_engine = 0;  // which engine's lines go on the top screen (POWCNT1's swap bit, as line 0 had it)
+uint64_t g_compose_us = 0;
 
 const uint32_t* g_panel = nullptr;
 std::atomic<bool>* g_panel_dirty = nullptr;
@@ -135,12 +146,12 @@ void put(const Direct& d, const uint32_t* src, int w, int h) {
     for (int y = 0; y < h; y++) std::memcpy(d.data + size_t(y) * d.stride, src + size_t(y) * w, size_t(w) * 4);
 }
 
-// A textured rectangle, in screen pixels.
-void quad(GLuint prog, GLuint tex, int x, int y, int w, int h) {
+// A textured rectangle, in screen pixels: the texture's rows v_top (at the top) to v_bottom.
+void quad(GLuint prog, GLuint tex, int x, int y, int w, int h, float v_top = 0.0f, float v_bottom = 1.0f) {
     const float x0 = 2.0f * x / kW - 1.0f, x1 = 2.0f * (x + w) / kW - 1.0f;
     const float y0 = 1.0f - 2.0f * y / kH, y1 = 1.0f - 2.0f * (y + h) / kH;
     const float pos[8] = {x0, y0, x1, y0, x0, y1, x1, y1};
-    const float uv[8] = {0, 0, 1, 0, 0, 1, 1, 1};
+    const float uv[8] = {0, v_top, 1, v_top, 0, v_bottom, 1, v_bottom};
     glUseProgram(prog);
     glBindTexture(GL_TEXTURE_2D, tex);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, pos);
@@ -174,6 +185,13 @@ bool init_gl() {
     g_direct = g_dir_panel.data && g_dir_top.data && g_dir_bottom.data;
     std::fprintf(stderr, "present: textures written %s (strides %u, %u)\n", g_direct ? "in place" : "by glTexSubImage2D",
                  g_dir_panel.stride, g_dir_top.stride);
+    if (g_compose) {
+        std::fprintf(stderr, "present: compiling the 2D composition (Cg)\n");
+        g_composer_ok = g_composer.init(g_flip);
+        if (g_composer_ok) std::fprintf(stderr, "present: 2D composition ready\n");
+        else std::fprintf(stderr, "present: 2D composition failed: %s\n", g_composer.error().c_str());
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
     glViewport(0, 0, kW, kH);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
@@ -207,7 +225,18 @@ int thread_main(SceSize, void*) {
         const bool new_panel = g_panel_dirty->exchange(false);
         if (new_frame || new_panel) glFinish();
         const uint64_t t0 = now_us();
-        if (new_frame) {
+        if (new_frame && g_compose) {
+            g_read = g_middle.exchange(g_read) & 3;
+            const gpu2d::FrameData& d = *g_data[g_read];
+            if (g_composer_ok) {
+                g_composer.compose(d);
+                g_top_engine = d.lines.screen_swap[0] ? 0 : 1;
+                have_frame = true;
+            }
+            glViewport(0, 0, kW, kH);
+            g_presents++;
+            g_compose_us += now_us() - t0;
+        } else if (new_frame) {
             g_read = g_middle.exchange(g_read) & 3;
             const Slot& s = g_slots[g_read];
             if (g_direct) {
@@ -234,7 +263,15 @@ int thread_main(SceSize, void*) {
         const uint64_t t1 = now_us();
         glClear(GL_COLOR_BUFFER_BIT);
         quad(g_prog_rgba, g_tex_panel, 0, 0, kW, kH);
-        if (have_frame) {
+        if (have_frame && g_compose) {
+            // the composition's rows: engine A's lines 0-191, B's 192-383 (GL's way up: row 0 at v = 0)
+            for (int screen = 0; screen < 2; screen++) {
+                const int e = screen == 0 ? g_top_engine : 1 - g_top_engine;
+                float v0 = e * 0.5f, v1 = e * 0.5f + 0.5f;
+                if (g_flip) v0 = 1.0f - v0, v1 = 1.0f - v1;
+                quad(g_prog_rgba, g_composer.texture(), kDsX, screen == 0 ? kDsTopY : kDsBottomY, kDsW, kDsH, v0, v1);
+            }
+        } else if (have_frame) {
             quad(g_prog_bgra, g_tex_top, kDsX, kDsTopY, kDsW, kDsH);
             quad(g_prog_bgra, g_tex_bottom, kDsX, kDsBottomY, kDsW, kDsH);
         }
@@ -249,7 +286,27 @@ int thread_main(SceSize, void*) {
     }
 }
 
+// The renderer's sink (gpu2d::set_sink), on the emulation thread: the slot it writes, then handed over as frame() does.
+gpu2d::FrameData* sink_acquire(void*) { return g_up && g_composer_ok ? g_data[g_write] : nullptr; }
+void sink_publish(void*) {
+    const int old = g_middle.exchange(g_write | kFresh);
+    if (old & kFresh) g_dropped++;
+    g_write = old & 3;
+    g_frames++;
+    sceKernelSignalSema(g_ready, 1);
+}
+
 }  // namespace
+
+void set_compose(bool flip) {
+    g_compose = true;
+    g_flip = flip;
+    for (auto& d : g_data) d = new gpu2d::FrameData();
+    gpu2d::Sink sink;
+    sink.acquire = &sink_acquire;
+    sink.publish = &sink_publish;
+    gpu2d::set_sink(sink);
+}
 
 bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty) {
     g_panel = panel;
@@ -279,8 +336,10 @@ void frame(const uint32_t* top, const uint32_t* bottom) {
 }
 
 std::string report() {
-    char buf[400];
+    char buf[600];
     if (!g_up) return "display: vitaGL failed to start (see the log)\n";
+    if (g_compose && !g_composer_ok)
+        return "display: vitaGL; the 2D composition failed to start (see the log): no DS screens shown\n";
     const double n = g_passes ? double(g_passes) : 1.0;
     std::snprintf(buf, sizeof buf,
                   "display: vitaGL, own thread: %u frames handed over, %u shown, %u replaced before shown; "
@@ -289,7 +348,15 @@ std::string report() {
                   unsigned(g_frames.load()), g_presents, unsigned(g_dropped.load()), g_passes, g_panel_uploads,
                   g_wait_us / n / 1000.0, g_upload_us / n / 1000.0, g_draw_us / n / 1000.0, g_swap_us / n / 1000.0,
                   g_direct ? "written in place" : "glTexSubImage2D");
-    return buf;
+    std::string r = buf;
+    if (g_compose) {
+        std::snprintf(buf, sizeof buf,
+                      "display: the 2D composed on the GPU (gpu2d); per frame composed, ms: submitting %.2f "
+                      "(the frame's data written in, the passes queued; the GPU's own time shows in the next wait)\n",
+                      g_presents ? g_compose_us / double(g_presents) / 1000.0 : 0.0);
+        r += buf;
+    }
+    return r;
 }
 
 }  // namespace present

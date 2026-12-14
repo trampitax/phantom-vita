@@ -51,7 +51,7 @@ bool OBJWIN(uint x, uint row) { return texelFetch(u_objwin, ivec2(int(x), int(ro
 )";
 
 // psp2 Cg: an RGBA8 texture read through a usampler2D as tex2D<unsigned int> gives the texel's four bytes as one
-// integer (as DSVita reads its VRAM textures). MEM_ROWS is defined by compose.cpp.
+// integer (as DSVita reads its VRAM textures). MEM_ROWS and FLIP_Y are defined by compose.cpp.
 inline constexpr const char* kCgPrelude = R"(
 #define uint unsigned int
 #define U(x) ((unsigned int)(x))
@@ -69,12 +69,10 @@ uniform sampler2D u_objwin : TEXUNIT2;
 uint FETCH32(uint w) {
     return tex2D<unsigned int>(u_mem, float2((float(w & 511u) + 0.5) / 512.0, (float(w >> 9) + 0.5) / MEM_ROWS));
 }
-uint OBJ32(uint x, uint row) {
-    return tex2D<unsigned int>(u_obj, float2((float(x) + 0.5) / 256.0, (float(row) + 0.5) / 384.0));
-}
-bool OBJWIN(uint x, uint row) {
-    return tex2D(u_objwin, float2((float(x) + 0.5) / 256.0, (float(row) + 0.5) / 384.0)).r > 0.5;
-}
+// (FLIP_Y: the targets' rows stored the other way up, should vitaGL keep them so: the bench's gpu2d_flip)
+float obj_v(uint row) { return (float(FLIP_Y != 0 ? 383u - row : row) + 0.5) / 384.0; }
+uint OBJ32(uint x, uint row) { return tex2D<unsigned int>(u_obj, float2((float(x) + 0.5) / 256.0, obj_v(row))); }
+bool OBJWIN(uint x, uint row) { return tex2D(u_objwin, float2((float(x) + 0.5) / 256.0, obj_v(row))).r > 0.5; }
 )";
 
 // ---- shared by both passes ----

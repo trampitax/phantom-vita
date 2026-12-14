@@ -21,8 +21,9 @@ namespace gpu2d {
 
 class Composer {
 public:
-    // Needs a current GL context. False, with error() saying why, if anything fails.
-    bool init();
+    // Needs a current GL context. False, with error() saying why, if anything fails. flip: vitaGL keeps its
+    // render targets' rows the other way up from GL's (only a run can tell: the bench's gpu2d_flip).
+    bool init(bool flip = false);
     void shutdown();
     const std::string& error() const { return error_; }
 

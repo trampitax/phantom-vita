@@ -14,11 +14,16 @@
 
 namespace present {
 
+// GPU step 2 (docs/PLAN.md): the present thread composes the DS screens itself, from each frame's 2D data
+// (gpu2d::Composer), which our melonDS renderer hands over (gpu2d::Mode::Gpu, through gpu2d::set_sink: this sets
+// it). Called before start. flip: see gpu2d::Composer::init.
+void set_compose(bool flip);
+
 // Starts vitaGL and the present thread. `panel` is 960x544 RGBA (0xAABBGGRR), uploaded again whenever `panel_dirty`
 // is set. False if vitaGL did not start (the reason is in the log); nothing else is then usable.
 bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty);
 
-// The two DS screens (256x192, 0xAARRGGBB), copied: they may be reused once this returns.
+// The two DS screens (256x192, 0xAARRGGBB), copied: they may be reused once this returns. (Not with set_compose.)
 void frame(const uint32_t* top, const uint32_t* bottom);
 
 // What the present thread did so far, as report lines.

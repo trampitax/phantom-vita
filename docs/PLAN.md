@@ -303,6 +303,15 @@ this runtime, with DSVita credited where its approach is followed.
   map), and from boot without a state (6600 frames: logos, the intro's water, title, file selection, naming
   keyboard, Wi-Fi setup).
 
+### Progress, 2026-12-14: (4) built, not yet run on the Vita
+
+- Steps 1 to 5 of the plan below are in: `gpu2d=3` (`Mode::Gpu`), the 3D read whole at VBlank through `GetLine`,
+  32-bit reads, one shader source for GLSL ES and Cg (`compose_shader.hpp`), the composition on the present thread
+  (`present::set_compose`). The PC harness stays exact (600 frames of the bench scene, 3600 from boot); on the PC
+  `gpu2d=3` takes the render from 1.88 to 0.68 ms a frame.
+- Not known until a Vita run: whether the Cg compiles (its error goes to the log, and the run goes on without
+  screens), its speed, and which way up vitaGL keeps render targets (`gpu2d_flip`, configs 20 and 21).
+
 ### Plan for (4): the Vita build
 
 Goal: melonDS's software 2D stops drawing; the present thread composes both screens. Expected about 20 DS frames/s

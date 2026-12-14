@@ -42,9 +42,10 @@ CHECK_WORD(FrameLines, obj_b);
 #undef CHECK_WORD
 
 // Where each field is, for the shaders.
-std::string defines() {
+std::string defines(bool flip) {
     std::string s;
     char buf[96];
+    s += flip ? "#define FLIP_Y 1\n" : "#define FLIP_Y 0\n";
     auto def = [&](const char* name, size_t value) {
         std::snprintf(buf, sizeof buf, "#define %s %zuu\n", name, value);
         s += buf;
@@ -118,14 +119,14 @@ GLuint shader(bool vertex, const std::string& src, std::string& error) {
 }
 
 // A pass's program: `body` and `main` after the dialect's prelude, the offsets and the common code.
-GLuint program(const char* body, const char* glsl_main, const char* cg_main, std::string& error) {
+GLuint program(const char* body, const char* glsl_main, const char* cg_main, bool flip, std::string& error) {
 #ifdef __vita__
     const std::string vertex = kCgVertex;
-    const std::string fragment = defines() + kCgPrelude + kComposeCommon + body + cg_main;
+    const std::string fragment = defines(flip) + kCgPrelude + kComposeCommon + body + cg_main;
     (void)glsl_main;
 #else
     const std::string vertex = kGlslVertex;
-    const std::string fragment = std::string(kGlslPrelude) + defines() + kComposeCommon + body + glsl_main;
+    const std::string fragment = std::string(kGlslPrelude) + defines(flip) + kComposeCommon + body + glsl_main;
     (void)cg_main;
 #endif
     const GLuint vs = shader(true, vertex, error);
@@ -241,10 +242,10 @@ void draw(const std::vector<Composer::Vertex>& v) {
 
 }  // namespace
 
-bool Composer::init() {
-    program_ = program(kComposeBody, kGlslComposeMain, kCgComposeMain, error_);
+bool Composer::init(bool flip) {
+    program_ = program(kComposeBody, kGlslComposeMain, kCgComposeMain, flip, error_);
     if (!program_) return false;
-    sprite_program_ = program(kSpriteBody, kGlslSpriteMain, kCgSpriteMain, error_);
+    sprite_program_ = program(kSpriteBody, kGlslSpriteMain, kCgSpriteMain, flip, error_);
     if (!sprite_program_) return false;
     window_uniform_ = glGetUniformLocation(sprite_program_, "u_window");
 
@@ -367,6 +368,7 @@ void Composer::compose(const FrameData& d) {
     glBindTexture(GL_TEXTURE_2D, objwin_);
     glActiveTexture(GL_TEXTURE0);
     draw(screen_quads_);
+    glDisableVertexAttribArray(2);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 

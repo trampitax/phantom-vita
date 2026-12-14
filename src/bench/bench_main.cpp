@@ -19,7 +19,10 @@
 //   2 (desktop): also takes each frame's data, composes it on the GPU and compares it with melonDS's picture
 //   (src/desktop/gpu2d_check.hpp; with the 3D on the emulation's thread, threaded=0, as it asks for each 3D line);
 //   gpu2d_dumps 4: with gpu2d=2, pictures of the first frames that differ (next to the result: <out>-NNNNN.ppm);
-//   gpu2d_dump_every 0: and of every Nth frame (0: none).
+//   gpu2d_dump_every 0: and of every Nth frame (0: none);
+//   3: ours only records, and the Vita's present thread composes the screens on the GPU (melonDS's software 2D draws
+//   nothing; docs/PLAN.md, GPU step 2); gpu2d_flip 0|1: the composition's rows the other way up (if vitaGL keeps
+//   render targets so: sprites in the wrong places and screens upside down say it does).
 //
 // On the Vita the paths are fixed, under ux0:data/phantom-vita/: rom.nds, bench.state (optional), bench.txt (optional
 // script), azee.sav (optional) and bench.cfg (optional). Each run writes bench-NN-result.txt (summary, with the
@@ -60,6 +63,8 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/power.h>
+
+#include "present_gl.hpp"
 // The C heap and the main thread's stack (as eidos-vita sizes them, within ATTRIBUTE2=12's budget).
 extern "C" {
 unsigned int _newlib_heap_size_user = 240u * 1024u * 1024u;
@@ -110,6 +115,7 @@ struct Args {
     int gpu2d = 0;
     int gpu2d_dumps = 4;
     int gpu2d_dump_every = 0;
+    bool gpu2d_flip = false;
 
     // One key=value setting; false if the key is unknown.
     bool set(const std::string& kv) {
@@ -134,6 +140,7 @@ struct Args {
         else if (k == "gpu2d") gpu2d = v;
         else if (k == "gpu2d_dumps") gpu2d_dumps = v;
         else if (k == "gpu2d_dump_every") gpu2d_dump_every = v;
+        else if (k == "gpu2d_flip") gpu2d_flip = v != 0;
         else return false;
         return true;
     }
@@ -143,9 +150,10 @@ struct Args {
         char buf[320];
         std::snprintf(buf, sizeof buf,
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
-                      "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d gpu2d=%d\n",
+                      "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d gpu2d=%d "
+                      "gpu2d_flip=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
-                      sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d);
+                      sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d, gpu2d_flip);
         return buf;
     }
 };
@@ -271,7 +279,7 @@ public:
     BenchHost(const Args& a, std::vector<Step> script, std::vector<uint8_t> state)
         : args_(a), script_(std::move(script)), state_(std::move(state)) {
 #ifdef PH_GPU2D_HARNESS
-        if (a.gpu2d >= 2) {
+        if (a.gpu2d == 2) {
             fs::path prefix = a.out;
             prefix.replace_extension();
             check_ = std::make_unique<desktop::Gpu2dCheck>(prefix.string() + "-gpu2d", a.gpu2d_dumps,
@@ -294,7 +302,10 @@ public:
         g_last_progress_ms = mono_ms();
         const bench::Probes pr = bench::probes_take();  // (during the boot: thrown away)
         if (!measuring_) {
-            if (boot_frames_ % 15 == 0) ui::screens(f.top, f.bottom), ui::keep_awake();
+            if (boot_frames_ % 15 == 0) {
+                if (args_.gpu2d < 3) ui::screens(f.top, f.bottom);
+                ui::keep_awake();
+            }
             if (!state_.empty() && !state_requested_) {
                 state_requested_ = true;
                 rt_->request_load_state(std::move(state_));
@@ -332,7 +343,8 @@ public:
 #endif
         // The progress display, every 15 frames (a few hundred microseconds on the Vita: outside the emulation time).
         // The DS screens: every frame through vitaGL (a copy here, the rest on its thread), every 15th by the CPU.
-        if (args_.gpu_display) ui::screens(f.top, f.bottom);
+        // (gpu2d=3: the present thread composes them itself)
+        if (args_.gpu_display && args_.gpu2d < 3) ui::screens(f.top, f.bottom);
         if (frame_ % 15 == 0 || frame_ == args_.frames) {
             ui::Progress p;
             p.frame = frame_;
@@ -341,7 +353,7 @@ public:
             p.mean_ms = emu_.mean();
             p.last_ms = f.emu_ms;
             ui::progress(p);
-            if (!args_.gpu_display) ui::screens(f.top, f.bottom);
+            if (!args_.gpu_display && args_.gpu2d < 3) ui::screens(f.top, f.bottom);
         }
         if (csv_)
             std::fprintf(csv_, "%llu,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%lu,%lu\n",
@@ -524,9 +536,10 @@ void* bench_thread(void* p) {
     ntr::set_render_timing(true);
     bench::probes_timing(a.timing);
 #ifdef PH_GPU2D_HARNESS
-    gpu2d::set_mode(a.gpu2d >= 2 ? gpu2d::Mode::Frames : a.gpu2d >= 1 ? gpu2d::Mode::Record : gpu2d::Mode::Off);
+    gpu2d::set_mode(a.gpu2d >= 3 ? gpu2d::Mode::Gpu : a.gpu2d == 2 ? gpu2d::Mode::Frames
+                    : a.gpu2d == 1 ? gpu2d::Mode::Record : gpu2d::Mode::Off);
 #else
-    gpu2d::set_mode(a.gpu2d >= 1 ? gpu2d::Mode::Record : gpu2d::Mode::Off);
+    gpu2d::set_mode(a.gpu2d >= 3 ? gpu2d::Mode::Gpu : a.gpu2d >= 1 ? gpu2d::Mode::Record : gpu2d::Mode::Off);
 #endif
 
     phase("Creating the runtime");
@@ -603,6 +616,12 @@ int main(int argc, char** argv) {
     std::setvbuf(stderr, nullptr, _IOLBF, 1024);  // (line by line: a crash must not lose the last lines)
     std::fprintf(stderr, "bench: run %02d; %s", run, a.describe().c_str());
     if (!unknown.empty()) std::fprintf(stderr, "bench: bench.cfg: unknown lines (ignored):%s\n", unknown.c_str());
+    if (a.gpu2d >= 3) {
+        // (the composition runs on vitaGL's present thread)
+        if (!a.gpu_display) std::fprintf(stderr, "bench: gpu2d=3 needs gpu_display=1: on\n");
+        a.gpu_display = true;
+        present::set_compose(a.gpu2d_flip);
+    }
     ui::init(a.gpu_display);
     std::snprintf(name, sizeof name, "Run %02d", run);
     ui::status(name);
@@ -629,7 +648,7 @@ int main(int argc, char** argv) {
     if (a.rom.empty()) return std::fprintf(stderr, "ph_bench --rom R [--state S] [--script T] [--frames N] ...\n"), 2;
 #endif
 #ifdef PH_GPU2D_HARNESS
-    if (a.gpu2d >= 2 && a.threaded) {
+    if (a.gpu2d == 2 && a.threaded) {
         std::fprintf(stderr, "bench: gpu2d=2: the 3D on the emulation's thread (threaded=0)\n");
         a.threaded = false;
     }
