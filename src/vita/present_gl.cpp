@@ -161,6 +161,12 @@ void quad(GLuint prog, GLuint tex, int x, int y, int w, int h, float v_top = 0.0
 
 uint64_t now_us() { return sceKernelGetProcessTimeWide(); }
 
+// The console's shader compiler's own messages (vitaGL gives glGetShaderInfoLog nothing for Cg): into the log.
+void shark_log(const char* msg, shark_log_level level, int line) {
+    const char* what = level == SHARK_LOG_ERROR ? "error" : level == SHARK_LOG_WARNING ? "warning" : "info";
+    std::fprintf(stderr, "shader compiler: %s, line %d: %s\n", what, line, msg ? msg : "");
+}
+
 bool init_gl() {
     // Memory: the game's heap is newlib's (already reserved); vitaGL gets its own pools, kept small. Its circular
     // pool (per-frame vertex and uniform data; 32 MiB by default) needs little here.
@@ -187,6 +193,8 @@ bool init_gl() {
                  g_dir_panel.stride, g_dir_top.stride);
     if (g_compose) {
         std::fprintf(stderr, "present: compiling the 2D composition (Cg)\n");
+        shark_install_log_cb(&shark_log);
+        g_composer.set_source_dump("ux0:data/phantom-vita/gpu2d-");
         g_composer_ok = g_composer.init(g_flip);
         if (g_composer_ok) std::fprintf(stderr, "present: 2D composition ready\n");
         else std::fprintf(stderr, "present: 2D composition failed: %s\n", g_composer.error().c_str());

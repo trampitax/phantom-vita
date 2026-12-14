@@ -24,6 +24,8 @@ public:
     // Needs a current GL context. False, with error() saying why, if anything fails. flip: vitaGL keeps its
     // render targets' rows the other way up from GL's (only a run can tell: the bench's gpu2d_flip).
     bool init(bool flip = false);
+    // Where a shader that does not compile is written, as given to the compiler (prefix + its pass + ".txt").
+    void set_source_dump(std::string prefix) { dump_prefix_ = std::move(prefix); }
     void shutdown();
     const std::string& error() const { return error_; }
 
@@ -49,7 +51,7 @@ public:
 private:
     void upload(const FrameData& d);
 
-    std::string error_;
+    std::string error_, dump_prefix_;
     unsigned program_ = 0, tex_ = 0, fbo_ = 0, color_ = 0;
     unsigned sprite_program_ = 0, obj_ = 0, obj_fbo_ = 0, depth_ = 0;
     unsigned objwin_ = 0, objwin_fbo_ = 0;

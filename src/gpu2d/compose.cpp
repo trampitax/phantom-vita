@@ -118,8 +118,17 @@ GLuint shader(bool vertex, const std::string& src, std::string& error) {
     return s;
 }
 
+void dump(const std::string& prefix, const char* name, const std::string& src) {
+    if (prefix.empty()) return;
+    if (std::FILE* f = std::fopen((prefix + name + ".txt").c_str(), "w")) {
+        std::fputs(src.c_str(), f);
+        std::fclose(f);
+    }
+}
+
 // A pass's program: `body` and `main` after the dialect's prelude, the offsets and the common code.
-GLuint program(const char* body, const char* glsl_main, const char* cg_main, bool flip, std::string& error) {
+GLuint program(const char* name, const char* body, const char* glsl_main, const char* cg_main, bool flip,
+               const std::string& dump_prefix, std::string& error) {
 #ifdef __vita__
     const std::string vertex = kCgVertex;
     const std::string fragment = defines(flip) + kCgPrelude + kComposeCommon + body + cg_main;
@@ -130,9 +139,15 @@ GLuint program(const char* body, const char* glsl_main, const char* cg_main, boo
     (void)cg_main;
 #endif
     const GLuint vs = shader(true, vertex, error);
-    if (!vs) return 0;
+    if (!vs) {
+        dump(dump_prefix, (std::string(name) + "-vertex").c_str(), vertex);
+        return 0;
+    }
     const GLuint fs = shader(false, fragment, error);
-    if (!fs) return 0;
+    if (!fs) {
+        dump(dump_prefix, (std::string(name) + "-fragment").c_str(), fragment);
+        return 0;
+    }
     const GLuint p = glCreateProgram();
     glAttachShader(p, vs);
     glAttachShader(p, fs);
@@ -243,9 +258,9 @@ void draw(const std::vector<Composer::Vertex>& v) {
 }  // namespace
 
 bool Composer::init(bool flip) {
-    program_ = program(kComposeBody, kGlslComposeMain, kCgComposeMain, flip, error_);
+    program_ = program("compose", kComposeBody, kGlslComposeMain, kCgComposeMain, flip, dump_prefix_, error_);
     if (!program_) return false;
-    sprite_program_ = program(kSpriteBody, kGlslSpriteMain, kCgSpriteMain, flip, error_);
+    sprite_program_ = program("sprite", kSpriteBody, kGlslSpriteMain, kCgSpriteMain, flip, dump_prefix_, error_);
     if (!sprite_program_) return false;
     window_uniform_ = glGetUniformLocation(sprite_program_, "u_window");
 
