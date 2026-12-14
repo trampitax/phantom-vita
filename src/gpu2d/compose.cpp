@@ -232,31 +232,42 @@ void rect(std::vector<Composer::Vertex>& out, float x0, float x1, int engine, fl
 }
 
 // Each sprite's quads (the lines it is on wrap at 256: two quads when it crosses the bottom), as DrawSprites picks
-// the sprites of a line: OBJ-window sprites into `window`, the others into `normal`.
+// the sprites of a line: OBJ-window sprites into `window`, the others into `normal`, back to front: the pixel
+// DrawSpritePixel keeps is that of the sprite of lowest BG priority, then lowest number, which is drawn last so.
+// (A depth test did this before; on the Vita its buffer kept the last frame's depths, run 22.2: sprites with holes in
+// them, and pixels that stayed.)
 void sprite_quads(const FrameData& d, std::vector<Composer::Vertex>& normal, std::vector<Composer::Vertex>& window) {
     normal.clear();
     window.clear();
-    for (int e = 0; e < 2; e++) {
-        for (int num = 0; num < 128; num++) {
-            const uint8_t* a = &d.oam[e * 0x400 + num * 8];
-            const uint32_t attr0 = a[0] | (a[1] << 8), attr1 = a[2] | (a[3] << 8), attr2 = a[4] | (a[5] << 8);
-            const uint32_t sprtype = (attr0 >> 8) & 3;
-            if (sprtype == 2) continue;
-            const uint32_t sizeparam = (attr0 >> 14) | ((attr1 & 0xC000) >> 12);
-            int bw = kSpriteWidth[sizeparam], bh = kSpriteHeight[sizeparam];
-            if (sprtype == 3) bw <<= 1, bh <<= 1;
-            const int xpos = int(attr1 & 0x1FF) - ((attr1 & 0x100) ? 512 : 0);
-            if (xpos <= -bw) continue;
-            const float x0 = float(std::max(xpos, 0)), x1 = float(std::min(xpos + bw, 256));
-            if (x0 >= x1) continue;
-            const float depth = (float(((attr2 >> 10) & 3) * 128 + num) + 0.5f) / 512.0f;
-            const float id = float(e * 128 + num);
-            std::vector<Composer::Vertex>& out = ((attr0 >> 10) & 3) == 2 ? window : normal;
-            const int ypos = int(attr0 & 0xFF);
-            for (int base : {ypos, ypos - 256}) {
-                const int y0 = std::max(base, 0), y1 = std::min(base + bh, 192);
-                if (y0 < y1) rect(out, x0, x1, e, float(y0), float(y1), depth, id);
-            }
+    // the sprites in drawing order: BG priority * 128 + number, highest first
+    uint16_t order[2 * 128];
+    int n = 0;
+    for (int e = 0; e < 2; e++)
+        for (int num = 0; num < 128; num++) order[n++] = uint16_t(e << 7 | num);
+    auto key = [&](uint16_t s) {
+        const uint8_t* a = &d.oam[(s >> 7) * 0x400 + (s & 127) * 8];
+        return ((a[5] >> 2) & 3) * 128 + (s & 127);
+    };
+    std::stable_sort(order, order + n, [&](uint16_t a, uint16_t b) { return key(a) > key(b); });
+    for (const uint16_t s : order) {
+        const int e = s >> 7, num = s & 127;
+        const uint8_t* a = &d.oam[e * 0x400 + num * 8];
+        const uint32_t attr0 = a[0] | (a[1] << 8), attr1 = a[2] | (a[3] << 8);
+        const uint32_t sprtype = (attr0 >> 8) & 3;
+        if (sprtype == 2) continue;
+        const uint32_t sizeparam = (attr0 >> 14) | ((attr1 & 0xC000) >> 12);
+        int bw = kSpriteWidth[sizeparam], bh = kSpriteHeight[sizeparam];
+        if (sprtype == 3) bw <<= 1, bh <<= 1;
+        const int xpos = int(attr1 & 0x1FF) - ((attr1 & 0x100) ? 512 : 0);
+        if (xpos <= -bw) continue;
+        const float x0 = float(std::max(xpos, 0)), x1 = float(std::min(xpos + bw, 256));
+        if (x0 >= x1) continue;
+        const float id = float(e * 128 + num);
+        std::vector<Composer::Vertex>& out = ((attr0 >> 10) & 3) == 2 ? window : normal;
+        const int ypos = int(attr0 & 0xFF);
+        for (int base : {ypos, ypos - 256}) {
+            const int y0 = std::max(base, 0), y1 = std::min(base + bh, 192);
+            if (y0 < y1) rect(out, x0, x1, e, float(y0), float(y1), 0.5f, id);
         }
     }
 }
@@ -350,10 +361,6 @@ bool Composer::init(bool flip) {
     fbo_ = target(color_);
     bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     obj_fbo_ = target(obj_);
-    glGenRenderbuffers(1, &depth_);
-    glBindRenderbuffer(GL_RENDERBUFFER, depth_);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 256, 384);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth_);
     complete = complete && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     objwin_fbo_ = target(objwin_);
     complete = complete && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
@@ -382,7 +389,6 @@ void Composer::shutdown() {
     const GLuint fbos[] = {fbo_, obj_fbo_, objwin_fbo_};
     glDeleteFramebuffers(3, fbos);
     glDeleteFramebuffers(4, bg_fbo_);
-    glDeleteRenderbuffers(1, &depth_);
     const GLuint texs[] = {color_, obj_, objwin_, tex_};
     glDeleteTextures(4, texs);
     glDeleteTextures(4, bg_);
@@ -390,7 +396,7 @@ void Composer::shutdown() {
     glDeleteProgram(sprite_program_);
     for (unsigned& p : bg_programs_) glDeleteProgram(p), p = 0;
     for (int i = 0; i < 4; i++) bg_[i] = bg_fbo_[i] = 0;
-    fbo_ = obj_fbo_ = objwin_fbo_ = depth_ = 0;
+    fbo_ = obj_fbo_ = objwin_fbo_ = 0;
     color_ = obj_ = objwin_ = tex_ = program_ = sprite_program_ = 0;
     mem_ = nullptr;
 }
@@ -429,18 +435,15 @@ void Composer::compose(const FrameData& d) {
     glEnableVertexAttribArray(1);
     glEnableVertexAttribArray(2);
 
-    // the sprites: OBJLine (with the depth test), then OBJWindow
+    // the sprites: OBJLine (back to front: sprite_quads), then OBJWindow
     sprite_quads(d, quads_, window_quads_);
     glUseProgram(sprite_program_);
+    glDisable(GL_DEPTH_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, obj_fbo_);
     glClearColor(0, 0, 0, 0);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LESS);
-    glDepthMask(GL_TRUE);
+    glClear(GL_COLOR_BUFFER_BIT);
     glUniform1f(window_uniform_, 0.0f);
     draw(quads_);
-    glDisable(GL_DEPTH_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, objwin_fbo_);
     glClear(GL_COLOR_BUFFER_BIT);
     glUniform1f(window_uniform_, 1.0f);

@@ -59,7 +59,7 @@ private:
 
     std::string error_, dump_prefix_, notes_;
     unsigned program_ = 0, tex_ = 0, fbo_ = 0, color_ = 0;
-    unsigned sprite_program_ = 0, obj_ = 0, obj_fbo_ = 0, depth_ = 0;
+    unsigned sprite_program_ = 0, obj_ = 0, obj_fbo_ = 0;
     unsigned objwin_ = 0, objwin_fbo_ = 0;
     unsigned bg_programs_[3] = {};      // the BG passes: text; affine; extended and large
     unsigned bg_[4] = {}, bg_fbo_[4] = {};  // each BG's picture

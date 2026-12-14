@@ -12,8 +12,8 @@
 // `row` as a keyword (run 20: hence `rw`).
 //
 // The passes. The sprite pass draws each sprite as a quad (built on the CPU from OAM: compose.cpp) into a picture of
-// melonDS's sprite line buffers (OBJLine, a 32-bit value a pixel as RGBA8), its depth being BG priority * 128 + sprite
-// number, so the depth test keeps the pixel melonDS's DrawSpritePixel keeps; OBJ-window sprites, in a pass of their
+// melonDS's sprite line buffers (OBJLine, a 32-bit value a pixel as RGBA8), back to front (BG priority * 128 + sprite
+// number, highest first), so the pixel left is the one melonDS's DrawSpritePixel keeps; OBJ-window sprites, in a pass of their
 // own, into a picture of OBJWindow. The BG passes draw each BG into a picture of its own, with the program of its
 // kind (text, affine, extended or large). The merge pass then works out each pixel of both engines from those, the
 // 3D layer and the line records. Every picture has engine A's lines in rows 0-191, B's in rows 192-383.
