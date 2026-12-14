@@ -8,6 +8,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -128,8 +129,20 @@ void dump(const std::string& prefix, const char* name, const std::string& src) {
 }
 
 // A pass's program: `body` and `main` after the dialect's prelude, the offsets and the common code.
-GLuint program(const char* name, const char* body, const char* glsl_main, const char* cg_main, bool flip,
-               const std::string& dump_prefix, std::string& error) {
+GLuint program(const char* name, const std::string& body, const char* glsl_main, const char* cg_main, bool flip,
+               const std::string& dump_prefix, std::string& error, std::string& notes) {
+    const auto t0 = std::chrono::steady_clock::now();
+    struct Note {
+        const char* name;
+        std::chrono::steady_clock::time_point t0;
+        std::string& notes;
+        ~Note() {
+            char buf[96];
+            std::snprintf(buf, sizeof buf, "gpu2d: program %s: %.1f s\n", name,
+                          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+            notes += buf;
+        }
+    } note{name, t0, notes};
 #ifdef __vita__
     const std::string vertex = kCgVertex;
     const std::string fragment = defines(flip) + kCgPrelude + kComposeCommon + body + cg_main;
@@ -170,6 +183,7 @@ GLuint program(const char* name, const char* body, const char* glsl_main, const 
     glUniform1i(glGetUniformLocation(p, "u_mem"), 0);
     glUniform1i(glGetUniformLocation(p, "u_obj"), 1);
     glUniform1i(glGetUniformLocation(p, "u_objwin"), 2);
+    for (int i = 0; i < 4; i++) glUniform1i(glGetUniformLocation(p, ("u_bg" + std::to_string(i)).c_str()), 3 + i);
     return p;
 }
 
@@ -247,6 +261,45 @@ void sprite_quads(const FrameData& d, std::vector<Composer::Vertex>& normal, std
     }
 }
 
+// What a line's BG mode makes each BG (as the shaders' bg_kind): 0 nothing, 1 text, 2 affine, 3 extended, 4 large,
+// 5 the 3D.
+int bg_kind(int e, int bg, uint32_t dispcnt) {
+    const uint32_t mode = dispcnt & 7;
+    if (bg == 3) return mode == 0 ? 1 : mode <= 2 ? 2 : mode <= 5 ? 3 : 0;
+    if (bg == 2) return (mode == 0 || mode == 1 || mode == 3) ? 1 : (mode == 2 || mode == 4) ? 2 : mode == 5 ? 3
+                        : mode == 6 ? 4 : 0;
+    if (bg == 1) return mode == 6 ? 0 : 1;
+    if (e == 0 && (dispcnt & 8)) return 5;
+    return mode == 6 ? 0 : 1;
+}
+
+// The BG passes' rectangles: for each BG, its runs of lines drawn with the same program (text; affine; extended and
+// large), where the line shows the BG at all.
+void bg_quads(const FrameData& d, std::vector<Composer::Vertex> (&out)[3][4]) {
+    for (auto& k : out)
+        for (auto& v : k) v.clear();
+    for (int e = 0; e < 2; e++) {
+        for (int bg = 0; bg < 4; bg++) {
+            int run_kind = -1, run_start = 0;
+            for (int v = 0; v <= 192; v++) {
+                int k = -1;
+                if (v < 192) {
+                    const EngineLine& l = e == 0 ? d.lines.a[v] : d.lines.b[v];
+                    const uint32_t dmode = (l.dispcnt >> 16) & (e == 0 ? 3 : 1);
+                    if (l.powered && !l.forced_blank && dmode == 1 && (l.layer_enable & (1 << bg))) {
+                        const int kind = bg_kind(e, bg, l.dispcnt);
+                        if (kind >= 1 && kind <= 4) k = kind == 4 ? 2 : kind - 1;
+                    }
+                }
+                if (k == run_kind) continue;
+                if (run_kind >= 0) rect(out[run_kind][bg], 0, 256, e, float(run_start), float(v), 0.5f, float(e * 4 + bg));
+                run_kind = k;
+                run_start = v;
+            }
+        }
+    }
+}
+
 void draw(const std::vector<Composer::Vertex>& v) {
     if (v.empty()) return;
     const char* base = reinterpret_cast<const char*>(v.data());
@@ -259,10 +312,20 @@ void draw(const std::vector<Composer::Vertex>& v) {
 }  // namespace
 
 bool Composer::init(bool flip) {
-    program_ = program("compose", kComposeBody, kGlslComposeMain, kCgComposeMain, flip, dump_prefix_, error_);
+    const std::string line = kLineCommon;
+    program_ = program("merge", line + kMergeBody, kGlslComposeMain, kCgComposeMain, flip, dump_prefix_, error_,
+                       notes_);
     if (!program_) return false;
-    sprite_program_ = program("sprite", kSpriteBody, kGlslSpriteMain, kCgSpriteMain, flip, dump_prefix_, error_);
+    sprite_program_ = program("sprite", kSpriteBody, kGlslSpriteMain, kCgSpriteMain, flip, dump_prefix_, error_,
+                              notes_);
     if (!sprite_program_) return false;
+    const char* bg_names[3] = {"bg-text", "bg-affine", "bg-extended"};
+    const char* bg_bodies[3] = {kBgText, kBgAffine, kBgExtended};
+    for (int k = 0; k < 3; k++) {
+        bg_programs_[k] = program(bg_names[k], line + bg_bodies[k] + kBgPixel, kGlslBgMain, kCgBgMain, flip,
+                                  dump_prefix_, error_, notes_);
+        if (!bg_programs_[k]) return false;
+    }
     window_uniform_ = glGetUniformLocation(sprite_program_, "u_window");
 
     // the block of bytes
@@ -294,6 +357,10 @@ bool Composer::init(bool flip) {
     complete = complete && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     objwin_fbo_ = target(objwin_);
     complete = complete && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    for (int i = 0; i < 4; i++) {
+        bg_fbo_[i] = target(bg_[i]);
+        complete = complete && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (!complete) {
         error_ = "framebuffer incomplete";
@@ -314,11 +381,15 @@ bool Composer::init(bool flip) {
 void Composer::shutdown() {
     const GLuint fbos[] = {fbo_, obj_fbo_, objwin_fbo_};
     glDeleteFramebuffers(3, fbos);
+    glDeleteFramebuffers(4, bg_fbo_);
     glDeleteRenderbuffers(1, &depth_);
     const GLuint texs[] = {color_, obj_, objwin_, tex_};
     glDeleteTextures(4, texs);
+    glDeleteTextures(4, bg_);
     glDeleteProgram(program_);
     glDeleteProgram(sprite_program_);
+    for (unsigned& p : bg_programs_) glDeleteProgram(p), p = 0;
+    for (int i = 0; i < 4; i++) bg_[i] = bg_fbo_[i] = 0;
     fbo_ = obj_fbo_ = objwin_fbo_ = depth_ = 0;
     color_ = obj_ = objwin_ = tex_ = program_ = sprite_program_ = 0;
     mem_ = nullptr;
@@ -375,13 +446,33 @@ void Composer::compose(const FrameData& d) {
     glUniform1f(window_uniform_, 1.0f);
     draw(window_quads_);
 
-    // the composition
+    // the BGs, each into its own picture (they read OBJWindow, for the windows)
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, objwin_);
+    glActiveTexture(GL_TEXTURE0);
+    bg_quads(d, bg_quads_);
+    for (int bg = 0; bg < 4; bg++) {
+        glBindFramebuffer(GL_FRAMEBUFFER, bg_fbo_[bg]);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    for (int k = 0; k < 3; k++) {
+        glUseProgram(bg_programs_[k]);
+        for (int bg = 0; bg < 4; bg++) {
+            if (bg_quads_[k][bg].empty()) continue;
+            glBindFramebuffer(GL_FRAMEBUFFER, bg_fbo_[bg]);
+            draw(bg_quads_[k][bg]);
+        }
+    }
+
+    // the merge
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
     glUseProgram(program_);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, obj_);
-    glActiveTexture(GL_TEXTURE2);
-    glBindTexture(GL_TEXTURE_2D, objwin_);
+    for (int i = 0; i < 4; i++) {
+        glActiveTexture(GL_TEXTURE3 + i);
+        glBindTexture(GL_TEXTURE_2D, bg_[i]);
+    }
     glActiveTexture(GL_TEXTURE0);
     draw(screen_quads_);
     glDisableVertexAttribArray(2);

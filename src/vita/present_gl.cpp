@@ -195,8 +195,13 @@ bool init_gl() {
         std::fprintf(stderr, "present: compiling the 2D composition (Cg)\n");
         shark_install_log_cb(&shark_log);
         g_composer.set_source_dump("ux0:data/phantom-vita/gpu2d-");
+        const uint64_t tc = now_us();
         g_composer_ok = g_composer.init(g_flip);
-        if (g_composer_ok) std::fprintf(stderr, "present: 2D composition ready\n");
+        std::fputs(g_composer.notes().c_str(), stderr);
+        if (g_composer_ok)
+            std::fprintf(stderr, "present: 2D composition ready (%.1f s; free: ram %u KiB, cdram %u KiB)\n",
+                         (now_us() - tc) / 1e6, unsigned(vglMemFree(VGL_MEM_RAM) / 1024),
+                         unsigned(vglMemFree(VGL_MEM_VRAM) / 1024));
         else std::fprintf(stderr, "present: 2D composition failed: %s\n", g_composer.error().c_str());
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
@@ -326,7 +331,10 @@ bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty) {
         return false;
     }
     // vitaGL's start (shaders compiled on the console) takes a moment: wait for the first sign of life or failure.
-    for (int i = 0; i < 1500 && !g_failed && !g_up; i++) sceKernelDelayThread(10 * 1000);
+    // (With the composition, its shaders too: the emulation must not start meanwhile, as the console's compiler
+    // takes the memory it needs from the same heap: run 20.1.)
+    const int waits = g_compose ? 30000 : 1500;
+    for (int i = 0; i < waits && !g_failed && !g_up; i++) sceKernelDelayThread(10 * 1000);
     if (!g_up) std::fprintf(stderr, "present: vitaGL did not come up\n");
     return g_up;
 }

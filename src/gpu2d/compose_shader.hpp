@@ -11,11 +11,12 @@
 // the block of bytes read 32 bits at a time (FETCH32: a texel of an RGBA8 texture 512 wide). psp2 Cg also keeps
 // `row` as a keyword (run 20: hence `rw`).
 //
-// Two passes. The sprite pass draws each sprite as a quad (built on the CPU from OAM: compose.cpp) into a picture of
+// The passes. The sprite pass draws each sprite as a quad (built on the CPU from OAM: compose.cpp) into a picture of
 // melonDS's sprite line buffers (OBJLine, a 32-bit value a pixel as RGBA8), its depth being BG priority * 128 + sprite
 // number, so the depth test keeps the pixel melonDS's DrawSpritePixel keeps; OBJ-window sprites, in a pass of their
-// own, into a picture of OBJWindow. The composition pass then works out each pixel of both engines: engine A's lines
-// in rows 0-191 of the target, B's in rows 192-383.
+// own, into a picture of OBJWindow. The BG passes draw each BG into a picture of its own, with the program of its
+// kind (text, affine, extended or large). The merge pass then works out each pixel of both engines from those, the
+// 3D layer and the line records. Every picture has engine A's lines in rows 0-191, B's in rows 192-383.
 //
 // Each function follows the melonDS code it is named after, in integers as melonDS does: the colour is 6 bits a
 // channel (r | g << 8 | b << 16), and bits 24-31 carry what drew it (BG n: 1 << n, backdrop 0x20, 3D 0x40 with its
@@ -49,6 +50,15 @@ uint OBJ32(uint x, uint rw) {
     return b.r | (b.g << 8) | (b.b << 16) | (b.a << 24);
 }
 bool OBJWIN(uint x, uint rw) { return texelFetch(u_objwin, ivec2(int(x), int(rw)), 0).r > 0.5; }
+
+uniform sampler2D u_bg0, u_bg1, u_bg2, u_bg3;  // the BG passes
+uint BG32(uint bg, uint x, uint rw) {
+    ivec2 p = ivec2(int(x), int(rw));
+    vec4 c = bg == 0u ? texelFetch(u_bg0, p, 0) : bg == 1u ? texelFetch(u_bg1, p, 0)
+           : bg == 2u ? texelFetch(u_bg2, p, 0) : texelFetch(u_bg3, p, 0);
+    uvec4 b = uvec4(c * 255.0 + 0.5);
+    return b.r | (b.g << 8) | (b.b << 16) | (b.a << 24);
+}
 )";
 
 // psp2 Cg: an RGBA8 texture read through a usampler2D as tex2D<unsigned int> gives the texel's four bytes as one
@@ -74,6 +84,18 @@ uint FETCH32(uint w) {
 float obj_v(uint rw) { return (float(FLIP_Y != 0 ? 383u - rw : rw) + 0.5) / 384.0; }
 uint OBJ32(uint x, uint rw) { return tex2D<unsigned int>(u_obj, float2((float(x) + 0.5) / 256.0, obj_v(rw))); }
 bool OBJWIN(uint x, uint rw) { return tex2D(u_objwin, float2((float(x) + 0.5) / 256.0, obj_v(rw))).r > 0.5; }
+
+uniform usampler2D u_bg0 : TEXUNIT3;
+uniform usampler2D u_bg1 : TEXUNIT4;
+uniform usampler2D u_bg2 : TEXUNIT5;
+uniform usampler2D u_bg3 : TEXUNIT6;
+uint BG32(uint bg, uint x, uint rw) {
+    float2 uv = float2((float(x) + 0.5) / 256.0, obj_v(rw));
+    if (bg == 0u) return tex2D<unsigned int>(u_bg0, uv);
+    if (bg == 1u) return tex2D<unsigned int>(u_bg1, uv);
+    if (bg == 2u) return tex2D<unsigned int>(u_bg2, uv);
+    return tex2D<unsigned int>(u_bg3, uv);
+}
 )";
 
 // ---- shared by both passes ----
@@ -247,9 +269,8 @@ vec4 sprite_pixel(uint x, uint ln, uint engine, uint num, bool win) {
 }
 )";
 
-// ---- the composition pass ----
-
-inline constexpr const char* kComposeBody = R"(
+// ---- the composition: what every pass reading the line records shares ----
+inline constexpr const char* kLineCommon = R"(
 GLOBAL uint g_engine;  // 0 A, 1 B
 GLOBAL uint g_row;     // the target's row: engine * 192 + line
 GLOBAL uint g_rec;     // this line's EngineLine
@@ -266,6 +287,7 @@ uint bgcnt(uint bg) {
     return (bg & 1u) != 0u ? w >> 16 : w & 0xFFFFu;
 }
 
+
 // a 15-bit colour as melonDS takes it (DrawPixel, DrawScanline_BGOBJ's backdrop)
 uint color6(uint c) {
     uint r = (c & 0x001Fu) << 1;
@@ -274,45 +296,6 @@ uint color6(uint c) {
     return r | (g << 8) | (b << 16);
 }
 
-// GPU_ColorOp.h
-uint ColorBlend4(uint val1, uint val2, uint eva, uint evb) {
-    uint r =  (((val1 & 0x00003Fu) * eva) + ((val2 & 0x00003Fu) * evb) + 0x000008u) >> 4;
-    uint g = ((((val1 & 0x003F00u) * eva) + ((val2 & 0x003F00u) * evb) + 0x000800u) >> 4) & 0x007F00u;
-    uint b = ((((val1 & 0x3F0000u) * eva) + ((val2 & 0x3F0000u) * evb) + 0x080000u) >> 4) & 0x7F0000u;
-    if (r > 0x00003Fu) r = 0x00003Fu;
-    if (g > 0x003F00u) g = 0x003F00u;
-    if (b > 0x3F0000u) b = 0x3F0000u;
-    return r | g | b | 0xFF000000u;
-}
-
-uint ColorBlend5(uint val1, uint val2) {
-    uint eva = ((val1 >> 24) & 0x1Fu) + 1u;
-    uint evb = 32u - eva;
-    if (eva == 32u) return val1;
-    uint r =  (((val1 & 0x00003Fu) * eva) + ((val2 & 0x00003Fu) * evb) + 0x000010u) >> 5;
-    uint g = ((((val1 & 0x003F00u) * eva) + ((val2 & 0x003F00u) * evb) + 0x001000u) >> 5) & 0x007F00u;
-    uint b = ((((val1 & 0x3F0000u) * eva) + ((val2 & 0x3F0000u) * evb) + 0x100000u) >> 5) & 0x7F0000u;
-    if (r > 0x00003Fu) r = 0x00003Fu;
-    if (g > 0x003F00u) g = 0x003F00u;
-    if (b > 0x3F0000u) b = 0x3F0000u;
-    return r | g | b | 0xFF000000u;
-}
-
-uint ColorBrightnessUp(uint val, uint factor, uint bias) {
-    uint rb = val & 0x3F003Fu;
-    uint g = val & 0x003F00u;
-    rb += (((((0x3F003Fu - rb) * factor) + (bias * 0x010001u)) >> 4) & 0x3F003Fu);
-    g +=  (((((0x003F00u - g ) * factor) + (bias * 0x000100u)) >> 4) & 0x003F00u);
-    return rb | g | 0xFF000000u;
-}
-
-uint ColorBrightnessDown(uint val, uint factor, uint bias) {
-    uint rb = val & 0x3F003Fu;
-    uint g = val & 0x003F00u;
-    rb -= ((((rb * factor) + (bias * 0x010001u)) >> 4) & 0x3F003Fu);
-    g -=  ((((g  * factor) + (bias * 0x000100u)) >> 4) & 0x003F00u);
-    return rb | g | 0xFF000000u;
-}
 
 // GPU2D::CalculateWindowMask's walk along the line, for one pixel: the window's horizontal half of its state turns
 // off at x2 and on at x1 (off first where they meet), from where the last line left it.
@@ -338,6 +321,37 @@ uint window_mask(uint x) {
     return m;
 }
 
+
+// What the BG mode makes each BG (DrawScanlineBGMode*): 0 nothing, 1 text, 2 affine, 3 extended, 4 large, 5 the 3D.
+uint bg_kind(uint bg, uint mode) {
+    if (bg == 3u) return mode == 0u ? 1u : mode <= 2u ? 2u : mode <= 5u ? 3u : 0u;
+    if (bg == 2u) return (mode == 0u || mode == 1u || mode == 3u) ? 1u : (mode == 2u || mode == 4u) ? 2u
+                       : mode == 5u ? 3u : mode == 6u ? 4u : 0u;
+    if (bg == 1u) return mode == 6u ? 0u : 1u;
+    if (g_engine == 0u && (g_dispcnt & 8u) != 0u) return 5u;
+    return mode == 6u ? 0u : 1u;
+}
+
+
+// This pixel's line: its record and what is read from it everywhere.
+void setup_line(uint ln, uint engine) {
+    g_engine = engine;
+    g_row = engine * 192u + ln;
+    g_rec = (engine == 0u ? OFF_LINES_A : OFF_LINES_B) + ln * SZ_LINE;
+    g_vram = engine == 0u ? OFF_BG_A : OFF_BG_B;
+    g_mask = engine == 0u ? 0x7FFFFu : 0x1FFFFu;
+    g_dispcnt = L32(L_DISPCNT);
+    g_bgcnt01 = L32(L_BGCNT);
+    g_bgcnt23 = L32(L_BGCNT + 4u);
+}
+)";
+
+// ---- the BG passes: one program per kind of BG, each BG into its own target (BGOBJLine's value, or 0) ----
+// Each defines draw_kind, which kBgPixel calls. The CPU draws a BG's lines with the program of the kind the line's BG
+// mode makes it (compose.cpp): no program carries all the kinds (one did: the console's compiler took longer than 15 s
+// and the memory the game needed, run 20.1).
+
+inline constexpr const char* kBgText = R"(
 // SoftRenderer2D::DrawBG_Text, for one pixel: its 15-bit colour, or false where the BG is transparent.
 bool DrawBG_Text(uint bg, uint x, uint ln, out uint col) {
     uint cnt = bgcnt(bg);
@@ -392,6 +406,11 @@ bool DrawBG_Text(uint bg, uint x, uint ln, out uint col) {
     return true;
 }
 
+
+bool draw_kind(uint bg, uint x, uint ln, out uint col) { return DrawBG_Text(bg, x, ln, col); }
+)";
+
+inline constexpr const char* kBgAffine = R"(
 // The affine BGs' point for a pixel: the line's reference point, advanced by PA and PC a pixel (with mosaic, to the
 // pixel the mosaic holds: as melonDS's finalX = rotX - im * rotA).
 void affine_point(uint bg, uint x, out uint fx, out uint fy) {
@@ -401,6 +420,7 @@ void affine_point(uint bg, uint x, out uint fx, out uint fy) {
     fx = L32(L_AFF_X + i * 4u) + x * sext16(L16(L_PA + i * 2u));
     fy = L32(L_AFF_Y + i * 4u) + x * sext16(L16(L_PC + i * 2u));
 }
+
 
 // SoftRenderer2D::DrawBG_Affine, for one pixel
 bool DrawBG_Affine(uint bg, uint x, out uint col) {
@@ -424,6 +444,22 @@ bool DrawBG_Affine(uint bg, uint x, out uint col) {
     col = rd16(OFF_PALETTE + g_engine * 0x400u + color * 2u);
     return true;
 }
+
+
+bool draw_kind(uint bg, uint x, uint ln, out uint col) { return DrawBG_Affine(bg, x, col); }
+)";
+
+inline constexpr const char* kBgExtended = R"(
+// The affine BGs' point for a pixel: the line's reference point, advanced by PA and PC a pixel (with mosaic, to the
+// pixel the mosaic holds: as melonDS's finalX = rotX - im * rotA).
+void affine_point(uint bg, uint x, out uint fx, out uint fy) {
+    uint i = bg - 2u;
+    uint mosaic_w = L8(L_BG_MOSAIC_W);
+    if ((bgcnt(bg) & 0x40u) != 0u && mosaic_w > 0u) x -= UMOD(x, mosaic_w + 1u);
+    fx = L32(L_AFF_X + i * 4u) + x * sext16(L16(L_PA + i * 2u));
+    fy = L32(L_AFF_Y + i * 4u) + x * sext16(L16(L_PC + i * 2u));
+}
+
 
 // The bitmap BGs' masks for their size (DrawBG_Extended: large false; DrawBG_Large: true).
 void bitmap_masks(uint size, bool large, out uint xmask, out uint ymask, out uint yshift) {
@@ -488,15 +524,66 @@ bool DrawBG_Extended(uint bg, uint x, bool large, out uint col) {
     return true;
 }
 
-// What the BG mode makes each BG (DrawScanlineBGMode*): 0 nothing, 1 text, 2 affine, 3 extended, 4 large, 5 the 3D.
-uint bg_kind(uint bg, uint mode) {
-    if (bg == 3u) return mode == 0u ? 1u : mode <= 2u ? 2u : mode <= 5u ? 3u : 0u;
-    if (bg == 2u) return (mode == 0u || mode == 1u || mode == 3u) ? 1u : (mode == 2u || mode == 4u) ? 2u
-                       : mode == 5u ? 3u : mode == 6u ? 4u : 0u;
-    if (bg == 1u) return mode == 6u ? 0u : 1u;
-    if (g_engine == 0u && (g_dispcnt & 8u) != 0u) return 5u;
-    return mode == 6u ? 0u : 1u;
+
+bool draw_kind(uint bg, uint x, uint ln, out uint col) {
+    return DrawBG_Extended(bg, x, bg_kind(bg, g_dispcnt & 7u) == 4u, col);
 }
+)";
+
+inline constexpr const char* kBgPixel = R"(
+// One BG pass's pixel: the BG's value as it goes into BGOBJLine (colour and flags), or nothing (discard).
+vec4 bg_pixel(uint x, uint ln, uint engine, uint bg) {
+    setup_line(ln, engine);
+    if ((window_mask(x) & (1u << bg)) == 0u) discard;
+    uint col = 0u;
+    if (!draw_kind(bg, x, ln, col)) discard;
+    return pack32(color6(col) | (0x01000000u << bg));
+}
+)";
+
+// ---- the merge pass: every layer of both engines into the picture ----
+
+inline constexpr const char* kMergeBody = R"(
+// GPU_ColorOp.h
+uint ColorBlend4(uint val1, uint val2, uint eva, uint evb) {
+    uint r =  (((val1 & 0x00003Fu) * eva) + ((val2 & 0x00003Fu) * evb) + 0x000008u) >> 4;
+    uint g = ((((val1 & 0x003F00u) * eva) + ((val2 & 0x003F00u) * evb) + 0x000800u) >> 4) & 0x007F00u;
+    uint b = ((((val1 & 0x3F0000u) * eva) + ((val2 & 0x3F0000u) * evb) + 0x080000u) >> 4) & 0x7F0000u;
+    if (r > 0x00003Fu) r = 0x00003Fu;
+    if (g > 0x003F00u) g = 0x003F00u;
+    if (b > 0x3F0000u) b = 0x3F0000u;
+    return r | g | b | 0xFF000000u;
+}
+
+uint ColorBlend5(uint val1, uint val2) {
+    uint eva = ((val1 >> 24) & 0x1Fu) + 1u;
+    uint evb = 32u - eva;
+    if (eva == 32u) return val1;
+    uint r =  (((val1 & 0x00003Fu) * eva) + ((val2 & 0x00003Fu) * evb) + 0x000010u) >> 5;
+    uint g = ((((val1 & 0x003F00u) * eva) + ((val2 & 0x003F00u) * evb) + 0x001000u) >> 5) & 0x007F00u;
+    uint b = ((((val1 & 0x3F0000u) * eva) + ((val2 & 0x3F0000u) * evb) + 0x100000u) >> 5) & 0x7F0000u;
+    if (r > 0x00003Fu) r = 0x00003Fu;
+    if (g > 0x003F00u) g = 0x003F00u;
+    if (b > 0x3F0000u) b = 0x3F0000u;
+    return r | g | b | 0xFF000000u;
+}
+
+uint ColorBrightnessUp(uint val, uint factor, uint bias) {
+    uint rb = val & 0x3F003Fu;
+    uint g = val & 0x003F00u;
+    rb += (((((0x3F003Fu - rb) * factor) + (bias * 0x010001u)) >> 4) & 0x3F003Fu);
+    g +=  (((((0x003F00u - g ) * factor) + (bias * 0x000100u)) >> 4) & 0x003F00u);
+    return rb | g | 0xFF000000u;
+}
+
+uint ColorBrightnessDown(uint val, uint factor, uint bias) {
+    uint rb = val & 0x3F003Fu;
+    uint g = val & 0x003F00u;
+    rb -= ((((rb * factor) + (bias * 0x010001u)) >> 4) & 0x3F003Fu);
+    g -=  ((((g  * factor) + (bias * 0x000100u)) >> 4) & 0x003F00u);
+    return rb | g | 0xFF000000u;
+}
+
 
 // The two topmost pixels (BGOBJLine[i] and [256 + i]). melonDS draws, for each priority from 3 to 0, BG3 to BG0 and
 // then that priority's sprites, each over what is there; here each layer comes with its place in that order (lower:
@@ -515,23 +602,17 @@ void put(uint val, uint ord) {
 }
 
 void draw_bg(uint bg, uint x, uint ln, uint wmask) {
-    uint cnt = bgcnt(bg);
     uint kind = bg_kind(bg, g_dispcnt & 7u);
-    uint ord = (cnt & 3u) * 5u + 1u + bg;
-    if (kind == 0u) return;
+    uint ord = (bgcnt(bg) & 3u) * 5u + 1u + bg;
     if (kind == 5u) {
         // DrawBG_3D
         uint c = rd32(OFF_OUT3D + (ln * 256u + x) * 4u);
         if ((c >> 24) != 0u && (wmask & 1u) != 0u) put(c | 0x40000000u, ord);
         return;
     }
-    if ((wmask & (1u << bg)) == 0u) return;
-    uint col = 0u;
-    bool drawn;
-    if (kind == 1u) drawn = DrawBG_Text(bg, x, ln, col);
-    else if (kind == 2u) drawn = DrawBG_Affine(bg, x, col);
-    else drawn = DrawBG_Extended(bg, x, kind == 4u, col);
-    if (drawn) put(color6(col) | (0x01000000u << bg), ord);
+    // the BG passes' pixel (0 where the BG drew nothing: transparent, outside its window, or not drawn this line)
+    uint v = kind == 0u ? 0u : BG32(bg, x, g_row);
+    if (v != 0u) put(v, ord);
 }
 
 // The sprite line's pixel at x (OBJLine), after SoftRenderer2D::ApplySpriteMosaicX: within each run of mosaic width,
@@ -629,14 +710,7 @@ uint DrawScanline_BGOBJ(uint x, uint ln) {
 }
 
 vec4 compose_pixel(uint x, uint ln, uint engine) {
-    g_engine = engine;
-    g_row = engine * 192u + ln;
-    g_rec = (engine == 0u ? OFF_LINES_A : OFF_LINES_B) + ln * SZ_LINE;
-    g_vram = engine == 0u ? OFF_BG_A : OFF_BG_B;
-    g_mask = engine == 0u ? 0x7FFFFu : 0x1FFFFu;
-    g_dispcnt = L32(L_DISPCNT);
-    g_bgcnt01 = L32(L_BGCNT);
-    g_bgcnt23 = L32(L_BGCNT + 4u);
+    setup_line(ln, engine);
     uint st = L32(L_LAYER_ENABLE);  // layer_enable, obj_enable, forced_blank, powered
 
     // SoftRenderer2D::DrawScanline
@@ -702,6 +776,16 @@ void main() {
 }
 )";
 
+inline constexpr const char* kGlslBgMain = R"(
+in vec2 v_pix;
+in float v_id;
+out vec4 o_color;
+void main() {
+    uint id = uint(v_id + 0.5);
+    o_color = bg_pixel(uint(v_pix.x), uint(v_pix.y), id >> 2, id & 3u);
+}
+)";
+
 inline constexpr const char* kCgVertex = R"(
 void main(float3 a_pos, float2 a_pix, float a_id, float4 out gl_Position : POSITION, float2 out v_pix : TEXCOORD0,
           float out v_id : TEXCOORD1) {
@@ -722,6 +806,13 @@ uniform float u_window;
 void main(float2 v_pix : TEXCOORD0, float v_id : TEXCOORD1, out float4 o_color : COLOR) {
     uint id = U(v_id + 0.5);
     o_color = sprite_pixel(U(v_pix.x), U(v_pix.y), id >> 7, id & 127u, u_window > 0.5);
+}
+)";
+
+inline constexpr const char* kCgBgMain = R"(
+void main(float2 v_pix : TEXCOORD0, float v_id : TEXCOORD1, out float4 o_color : COLOR) {
+    uint id = U(v_id + 0.5);
+    o_color = bg_pixel(U(v_pix.x), U(v_pix.y), id >> 2, id & 3u);
 }
 )";
 
