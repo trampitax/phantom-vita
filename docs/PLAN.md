@@ -346,6 +346,38 @@ Risks: Cg integer speed (DSVita's renderer shows it works); the composition shad
 into variants per BG mode if the compiler struggles); VRAM changed mid-frame (raster effects through VRAM, not seen
 in the scenes tried).
 
+## Faults seen on the Vita, and what ended them
+
+Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).
+
+**A blue rectangle (or band) flashing on the bottom screen** (runs 17, 17.2; again 20.2 to 23). The bottom screen
+holds the 3D; blue is its clear colour. Cause: melonDS's threaded software 3D hands over lines it has not drawn yet.
+Its waits count semaphore posts: `SoftRenderer3D::FinishRendering` (VCOUNT 192) skips its wait on a frame with
+`GPU3D.AbortFrame`, so that frame's "done" stays posted and the next frame's wait returns while the 3D thread is still
+drawing; the per-line count (`Sema_ScanlineCount`, taken by `GetLine`) drifts the same way. Not a vitaGL fault:
+gone with `threaded=0` (run 19), and writing the frame's data by glTexSubImage2D instead of in place changed nothing
+(run 23). Fix (`src/gpu2d/renderer.cpp`, `read_3d`): at VBlank wait for the 3D thread's own `RenderThreadRendering`
+flag, reset its counts with `SetupRenderThread()`, and read `ColorBuffer` directly (X scroll as `GetLine` applies
+it). The two private members are reached with an explicit template instantiation, upstream unchanged. Checked on the
+PC: the harness exact with `threaded=1` (1500 frames of menus). With melonDS's software 2D drawing (gpu2d 0 or 1) the
+old way stays, and so may the band.
+
+**2D pixelated, text unreadable, sprites with holes or other sprites' pieces** (runs 20.2 to 22.3). psp2 Cg turns
+a float into an integer to the nearest; GLSL truncates. The pixel from its varying (x + 0.5) came out as x + 1 now
+and then, and a sprite's number from `v_id + 0.5` as the next sprite's. Fix: every float made an integer goes
+through `floor()` first (`PIX`, the ids in `compose_shader.hpp`). A half-pixel shift of the geometry (run 22.1) and
+dropping the depth test for back-to-front drawing (run 22.3) were wrong guesses; the second stays (harmless, one
+buffer less).
+
+**How these were found:** config 22 (`gpu2d_dumps`, `gpu2d_dump_every`) writes frames as the Vita composed them,
+data and every pass's picture (`bench-NN-gpu2d-FFFFF.bin`); `build-desktop/bench/gpu2d_replay FILE.bin` composes
+the same data on the PC and prints, pass by pass, the pixels that differ. The Vita's output being deterministic, a
+fault that shows in no dumped frame (as the blue rectangle) is a timing one, not the shader's.
+
+**Cg's other traps** (runs 20 to 20.1): `row` and `line` are keywords; newlib has no `%zu`; vitaGL's
+`glGetShaderInfoLog` is empty for Cg (the errors come through vitashark's log callback); one large program takes the
+compiler over 15 s and the heap the emulation needs (split into small programs, compiled before the game starts).
+
 ## Upstream policy
 
 `upstream/phantom-tracks` stays an unmodified submodule. Changes the Vita needs before upstream accepts them (or that

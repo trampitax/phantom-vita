@@ -3,8 +3,10 @@
 
 #include <cstring>
 #include <memory>
+#include <thread>
 
 #include "GPU.h"
+#include "GPU3D_Soft.h"
 #include "GPU_Soft.h"
 #include "NDS.h"
 
@@ -95,6 +97,26 @@ void record(EngineLine& l, const melonDS::GPU2D& u, uint16_t master_brightness) 
 }
 
 // melonDS's software renderer, with its 3D renderer within reach (a protected member of melonDS::Renderer).
+// Two private members of melonDS's software 3D renderer, read without changing upstream: an explicit instantiation
+// may name a private member, and hands its pointer out through the friend function it defines.
+template <typename Tag, typename Tag::type M>
+struct Expose {
+    friend typename Tag::type member(Tag) { return M; }
+};
+// (its layout, private too, as GPU3D_Soft.h has it: rows of 258 pixels, 194 rows, twice; line 0 one row and one
+// pixel in)
+constexpr int k3dScanlineWidth = 258, k3dNumScanlines = 194, k3dFirstPixelOffset = k3dScanlineWidth + 1;
+struct ColorBufferTag {
+    using type = melonDS::u32 (melonDS::SoftRenderer3D::*)[k3dScanlineWidth * k3dNumScanlines * 2];
+    friend type member(ColorBufferTag);
+};
+struct RenderingTag {
+    using type = std::atomic_bool melonDS::SoftRenderer3D::*;
+    friend type member(RenderingTag);
+};
+template struct Expose<ColorBufferTag, &melonDS::SoftRenderer3D::ColorBuffer>;
+template struct Expose<RenderingTag, &melonDS::SoftRenderer3D::RenderThreadRendering>;
+
 class Soft : public melonDS::SoftRenderer {
 public:
     using melonDS::SoftRenderer::SoftRenderer;
@@ -208,9 +230,41 @@ private:
     // renderer reads it, line by line: that applies the 3D X scroll and a frame left unfinished (AbortFrame: no 3D),
     // and with the threaded renderer takes exactly the frame's 192 "line done" signals. With melonDS's software 2D
     // drawing too (Mode::Record, Mode::Frames), the bench runs the 3D on this thread, where GetLine waits for nothing.
+    //
+    // With the 3D on its own thread (Mode::Gpu on the Vita) not through GetLine, but straight from the colour buffer
+    // once that thread is idle. melonDS's waits count signals: FinishRendering (VCOUNT 192) does not wait on a frame
+    // with AbortFrame set, so that frame's "done" stays posted, and on the next frame it returns at once while the
+    // thread is still drawing; the 192 "line done" counts drift the same way. GetLine then hands over lines not drawn
+    // yet: the clear colour, the blue rectangle that flashed on the bottom screen (runs 17, 17.2, 20.2-23; gone with
+    // threaded=0, run 19). So: wait for the thread's own "rendering" flag, then reset its counts (SetupRenderThread,
+    // which with the thread idle only resets them; the next frame starts at VCOUNT 215).
     void read_3d(uint32_t* out) {
         if (g_mode == Mode::Record || g_mode == Mode::Off) return;
         melonDS::Renderer3D& r = soft_->rend3d();
+        auto* soft3d = dynamic_cast<melonDS::SoftRenderer3D*>(&r);
+        if (g_mode == Mode::Gpu && soft3d && soft3d->IsThreaded()) {
+            const std::atomic_bool& rendering = soft3d->*member(RenderingTag{});
+            while (rendering.load()) std::this_thread::yield();
+            soft3d->SetupRenderThread();
+            if (!out) return;
+            const melonDS::GPU3D& g3d = GPU.GPU3D;
+            if (g3d.AbortFrame) {
+                std::memset(out, 0, 192 * 256 * sizeof(uint32_t));
+                return;
+            }
+            const melonDS::u32* buf = soft3d->*member(ColorBufferTag{});
+            const int xpos = g3d.GetRenderXPos();
+            for (int v = 0; v < 192; v++) {
+                const melonDS::u32* raw = buf + v * k3dScanlineWidth + k3dFirstPixelOffset;
+                uint32_t* dst = out + v * 256;
+                // GetLine's X scroll: xpos 0-255 moves the line left, 256-511 right
+                for (int i = 0; i < 256; i++) {
+                    const int j = (xpos & 0x100) ? i - (512 - xpos) : i + xpos;
+                    dst[i] = (j >= 0 && j < 256) ? raw[j] : 0;
+                }
+            }
+            return;
+        }
         for (int v = 0; v < 192; v++) {
             const melonDS::u32* src = r.GetLine(v);
             if (out) std::memcpy(out + v * 256, src, 256 * sizeof(uint32_t));
