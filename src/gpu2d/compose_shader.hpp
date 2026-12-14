@@ -8,7 +8,8 @@
 // The shared code keeps to what both dialects read the same: `uint` (Cg: unsigned int), casts only through U() and
 // I(), literals with a `u` suffix where they are unsigned, `GLOBAL` before variables at file scope (Cg: static, or
 // they would be uniforms), no arrays, UMOD() for remainders, no gl_FragCoord (the pixel comes in as a varying), and
-// the block of bytes read 32 bits at a time (FETCH32: a texel of an RGBA8 texture 512 wide).
+// the block of bytes read 32 bits at a time (FETCH32: a texel of an RGBA8 texture 512 wide). psp2 Cg also keeps
+// `row` as a keyword (run 20: hence `rw`).
 //
 // Two passes. The sprite pass draws each sprite as a quad (built on the CPU from OAM: compose.cpp) into a picture of
 // melonDS's sprite line buffers (OBJLine, a 32-bit value a pixel as RGBA8), its depth being BG priority * 128 + sprite
@@ -43,11 +44,11 @@ uint FETCH32(uint w) {
     uvec4 b = texelFetch(u_mem, ivec2(int(w & 511u), int(w >> 9)), 0);
     return b.r | (b.g << 8) | (b.b << 16) | (b.a << 24);
 }
-uint OBJ32(uint x, uint row) {
-    uvec4 b = uvec4(texelFetch(u_obj, ivec2(int(x), int(row)), 0) * 255.0 + 0.5);
+uint OBJ32(uint x, uint rw) {
+    uvec4 b = uvec4(texelFetch(u_obj, ivec2(int(x), int(rw)), 0) * 255.0 + 0.5);
     return b.r | (b.g << 8) | (b.b << 16) | (b.a << 24);
 }
-bool OBJWIN(uint x, uint row) { return texelFetch(u_objwin, ivec2(int(x), int(row)), 0).r > 0.5; }
+bool OBJWIN(uint x, uint rw) { return texelFetch(u_objwin, ivec2(int(x), int(rw)), 0).r > 0.5; }
 )";
 
 // psp2 Cg: an RGBA8 texture read through a usampler2D as tex2D<unsigned int> gives the texel's four bytes as one
@@ -70,9 +71,9 @@ uint FETCH32(uint w) {
     return tex2D<unsigned int>(u_mem, float2((float(w & 511u) + 0.5) / 512.0, (float(w >> 9) + 0.5) / MEM_ROWS));
 }
 // (FLIP_Y: the targets' rows stored the other way up, should vitaGL keep them so: the bench's gpu2d_flip)
-float obj_v(uint row) { return (float(FLIP_Y != 0 ? 383u - row : row) + 0.5) / 384.0; }
-uint OBJ32(uint x, uint row) { return tex2D<unsigned int>(u_obj, float2((float(x) + 0.5) / 256.0, obj_v(row))); }
-bool OBJWIN(uint x, uint row) { return tex2D(u_objwin, float2((float(x) + 0.5) / 256.0, obj_v(row))).r > 0.5; }
+float obj_v(uint rw) { return (float(FLIP_Y != 0 ? 383u - rw : rw) + 0.5) / 384.0; }
+uint OBJ32(uint x, uint rw) { return tex2D<unsigned int>(u_obj, float2((float(x) + 0.5) / 256.0, obj_v(rw))); }
+bool OBJWIN(uint x, uint rw) { return tex2D(u_objwin, float2((float(x) + 0.5) / 256.0, obj_v(rw))).r > 0.5; }
 )";
 
 // ---- shared by both passes ----

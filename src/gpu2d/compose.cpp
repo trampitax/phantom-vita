@@ -47,7 +47,8 @@ std::string defines(bool flip) {
     char buf[96];
     s += flip ? "#define FLIP_Y 1\n" : "#define FLIP_Y 0\n";
     auto def = [&](const char* name, size_t value) {
-        std::snprintf(buf, sizeof buf, "#define %s %zuu\n", name, value);
+        // (%lu: newlib on the Vita has no %zu, and printed "zuu": run 20, second try)
+        std::snprintf(buf, sizeof buf, "#define %s %luu\n", name, static_cast<unsigned long>(value));
         s += buf;
     };
     std::snprintf(buf, sizeof buf, "#define MEM_ROWS %d.0\n", kMemRows);
