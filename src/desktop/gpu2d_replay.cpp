@@ -6,7 +6,8 @@
 //
 // Prints, for each picture (gpu2d::Composer::kTargetNames), how many pixels differ, also against the Vita's rows
 // taken the other way up, and the first few that differ (as RGBA bytes); writes OUT_PREFIX-<picture>.ppm (the
-// Vita's | the desktop's | the bytes that differ, magenta) for each that differs.
+// Vita's | the desktop's | the bytes that differ, magenta) for each that differs, and OUT_PREFIX-desktop.raw (the
+// desktop's pictures, laid out as in the file).
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -81,6 +82,10 @@ int main(int argc, char** argv) {
     composer.compose(*d);
     std::vector<uint8_t> ours;
     composer.read_targets(ours);
+    if (FILE* o = std::fopen((out + "-desktop.raw").c_str(), "wb")) {  // (the desktop's pictures, as the file has them)
+        std::fwrite(ours.data(), ours.size(), 1, o);
+        std::fclose(o);
+    }
 
     std::printf("%s: frame %llu\n", in.c_str(), static_cast<unsigned long long>(d->frame));
     for (int t = 0; t < gpu2d::Composer::kTargets; t++) {

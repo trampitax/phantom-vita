@@ -36,6 +36,7 @@ precision highp usampler2D;
 #define I(x) int(x)
 #define GLOBAL
 #define UMOD(a, b) ((a) % (b))
+#define PIX(v) uint(floor((v) - 0.25))  // (the varying's pixel: see kCgPrelude)
 
 uniform usampler2D u_mem;    // the FrameData (RGBA8UI, 512 texels a row)
 uniform sampler2D u_obj;     // the sprite pass: OBJLine
@@ -69,6 +70,11 @@ inline constexpr const char* kCgPrelude = R"(
 #define I(x) ((int)(x))
 #define GLOBAL static
 #define UMOD(a, b) ((a) - U(floor((float(a) + 0.5) / float(b))) * (b))
+// The pixel a varying of whole pixels gives (v_pix): GL samples it at the pixel's centre (x + 0.5), the Vita half a
+// pixel further on, at x + 1 within a rounding error, so truncating it gave the next pixel now and then (run 22: the
+// sprite and BG pictures, set beside the desktop's by gpu2d_replay, held their neighbour's value to the right or
+// below). A quarter off the centre is inside the pixel either way.
+#define PIX(v) U(floor((v) - 0.25))
 #define vec2 float2
 #define vec3 float3
 #define vec4 float4
@@ -764,7 +770,7 @@ inline constexpr const char* kGlslComposeMain = R"(
 in vec2 v_pix;
 in float v_id;
 out vec4 o_color;
-void main() { o_color = compose_pixel(uint(v_pix.x), uint(v_pix.y), v_id > 0.5 ? 1u : 0u); }
+void main() { o_color = compose_pixel(PIX(v_pix.x), PIX(v_pix.y), v_id > 0.5 ? 1u : 0u); }
 )";
 
 inline constexpr const char* kGlslSpriteMain = R"(
@@ -774,7 +780,7 @@ in float v_id;
 out vec4 o_color;
 void main() {
     uint id = uint(v_id + 0.5);
-    o_color = sprite_pixel(uint(v_pix.x), uint(v_pix.y), id >> 7, id & 127u, u_window > 0.5);
+    o_color = sprite_pixel(PIX(v_pix.x), PIX(v_pix.y), id >> 7, id & 127u, u_window > 0.5);
 }
 )";
 
@@ -784,7 +790,7 @@ in float v_id;
 out vec4 o_color;
 void main() {
     uint id = uint(v_id + 0.5);
-    o_color = bg_pixel(uint(v_pix.x), uint(v_pix.y), id >> 2, id & 3u);
+    o_color = bg_pixel(PIX(v_pix.x), PIX(v_pix.y), id >> 2, id & 3u);
 }
 )";
 
@@ -793,13 +799,15 @@ void main(float3 a_pos, float2 a_pix, float a_id, float4 out gl_Position : POSIT
           float out v_id : TEXCOORD1) {
     v_pix = a_pix;
     v_id = a_id;
-    gl_Position = float4(a_pos, 1.0);
+    // (half a pixel on, as the Vita samples a pixel half a pixel further than GL, at x + 1 and line + 1: so it takes
+    // the same pixels into each quad as GL, and v_pix at their centres; every target is 256x384)
+    gl_Position = float4(a_pos.xy + float2(1.0 / 256.0, 1.0 / 384.0), a_pos.z, 1.0);
 }
 )";
 
 inline constexpr const char* kCgComposeMain = R"(
 void main(float2 v_pix : TEXCOORD0, float v_id : TEXCOORD1, out float4 o_color : COLOR) {
-    o_color = compose_pixel(U(v_pix.x), U(v_pix.y), v_id > 0.5 ? 1u : 0u);
+    o_color = compose_pixel(PIX(v_pix.x), PIX(v_pix.y), v_id > 0.5 ? 1u : 0u);
 }
 )";
 
@@ -807,14 +815,14 @@ inline constexpr const char* kCgSpriteMain = R"(
 uniform float u_window;
 void main(float2 v_pix : TEXCOORD0, float v_id : TEXCOORD1, out float4 o_color : COLOR) {
     uint id = U(v_id + 0.5);
-    o_color = sprite_pixel(U(v_pix.x), U(v_pix.y), id >> 7, id & 127u, u_window > 0.5);
+    o_color = sprite_pixel(PIX(v_pix.x), PIX(v_pix.y), id >> 7, id & 127u, u_window > 0.5);
 }
 )";
 
 inline constexpr const char* kCgBgMain = R"(
 void main(float2 v_pix : TEXCOORD0, float v_id : TEXCOORD1, out float4 o_color : COLOR) {
     uint id = U(v_id + 0.5);
-    o_color = bg_pixel(U(v_pix.x), U(v_pix.y), id >> 2, id & 3u);
+    o_color = bg_pixel(PIX(v_pix.x), PIX(v_pix.y), id >> 2, id & 3u);
 }
 )";
 
