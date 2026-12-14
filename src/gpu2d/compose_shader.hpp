@@ -107,8 +107,10 @@ uint rd16(uint a) { return (FETCH32(a >> 2) >> ((a & 2u) * 8u)) & 0xFFFFu; }
 uint rd8(uint a) { return (FETCH32(a >> 2) >> ((a & 3u) * 8u)) & 0xFFu; }
 uint sext16(uint v) { return (v & 0x8000u) != 0u ? v | 0xFFFF0000u : v; }
 
+// (each byte a quarter above its value: the output's conversion to 8 bits gives the byte back whether it rounds, as
+// GL does, or truncates; v / 255.0 alone can land a hair below and truncate to the byte under it)
 vec4 pack32(uint v) {
-    return vec4(float(v & 0xFFu), float((v >> 8) & 0xFFu), float((v >> 16) & 0xFFu), float(v >> 24)) / 255.0;
+    return (vec4(float(v & 0xFFu), float((v >> 8) & 0xFFu), float((v >> 16) & 0xFFu), float(v >> 24)) + 0.25) / 255.0;
 }
 )";
 
