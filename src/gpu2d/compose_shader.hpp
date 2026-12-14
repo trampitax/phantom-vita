@@ -70,11 +70,11 @@ inline constexpr const char* kCgPrelude = R"(
 #define I(x) ((int)(x))
 #define GLOBAL static
 #define UMOD(a, b) ((a) - U(floor((float(a) + 0.5) / float(b))) * (b))
-// The pixel a varying of whole pixels gives (v_pix): GL samples it at the pixel's centre (x + 0.5), the Vita half a
-// pixel further on, at x + 1 within a rounding error, so truncating it gave the next pixel now and then (run 22: the
-// sprite and BG pictures, set beside the desktop's by gpu2d_replay, held their neighbour's value to the right or
-// below). A quarter off the centre is inside the pixel either way.
-#define PIX(v) U(floor((v) - 0.25))
+// The pixel a varying of whole pixels gives (v_pix). GL gives it at the pixel's centre (x + 0.5). The Vita, with the
+// quads half a pixel on (kCgVertex), gives it at the pixel's edge: run 22 (gpu2d_replay) had it truncate to the pixel
+// before, now and then; run 22.1, with floor(v - 0.25), always the one before, in both axes (v within x - 0.75 and
+// x + 0.25). Hence floor(v + 0.75): that pixel throughout that span.
+#define PIX(v) U(floor((v) + 0.75))
 #define vec2 float2
 #define vec3 float3
 #define vec4 float4
