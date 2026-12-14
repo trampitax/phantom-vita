@@ -20,7 +20,7 @@ bool g_have_last = false;
 FrameData g_data[2];      // Mode::Frames
 int g_data_back = 0;
 bool g_have_data = false;
-uint32_t g_3d[192 * 256];  // Mode::Frames: the 3D lines of the frame being recorded
+Sink g_sink;               // Mode::Gpu: where each frame's data goes
 ObjLine g_obj[2][192];     // each line's sprite records, as last drawn (a frame's line 0 comes before it starts)
 bool g_data_ready = false; // g_data[g_data_back] holds the frame being finished
 
@@ -132,35 +132,38 @@ public:
             f.recorded++;
             g_stats.lines++;
         }
-        soft_->DrawScanline(line);
-        // The 3D line the software renderer has just composed with. Asking again is only safe with the 3D on this
-        // thread (threaded, GetLine waits for the render thread to finish one more line): the bench sees to that.
-        if (v < 192 && g_mode == Mode::Frames)
-            std::memcpy(&g_3d[v * 256], soft_->rend3d().GetLine(int(v)), 256 * sizeof(uint32_t));
+        if (g_mode != Mode::Gpu) soft_->DrawScanline(line);
     }
     void DrawSprites(melonDS::u32 line) override {
         if (line < 192) {
             record_obj(g_obj[0][line], GPU.GPU2D_A);
             record_obj(g_obj[1][line], GPU.GPU2D_B);
         }
-        soft_->DrawSprites(line);
+        if (g_mode != Mode::Gpu) soft_->DrawSprites(line);
     }
 
     void Start3DRendering() override { soft_->Start3DRendering(); }
     void Finish3DRendering() override { soft_->Finish3DRendering(); }
     void Restart3DRendering() override { soft_->Restart3DRendering(); }
 
-    // The start of VBlank (VCOUNT 192): the frame's lines are drawn; Mode::Frames takes what they were drawn with.
+    // The start of VBlank (VCOUNT 192): the frame's lines are drawn; Mode::Frames and Mode::Gpu take what they were
+    // drawn with.
     void VBlank() override {
         g_data_ready = false;
-        if (g_mode == Mode::Frames && g_frames[g_back].recorded >= 192) {
-            FrameData& d = g_data[g_data_back];
-            d.lines = g_frames[g_back];
-            std::memcpy(d.lines.obj_a, g_obj[0], sizeof d.lines.obj_a);
-            std::memcpy(d.lines.obj_b, g_obj[1], sizeof d.lines.obj_b);
-            take(GPU, d);
-            std::memcpy(d.out3d, g_3d, sizeof d.out3d);
+        const bool whole = g_frames[g_back].recorded >= 192;
+        if (g_mode == Mode::Frames && whole) {
+            fill(g_data[g_data_back]);
             g_data_ready = true;
+        } else if (g_mode == Mode::Gpu) {
+            if (whole) {
+                if (FrameData* d = g_sink.acquire ? g_sink.acquire(g_sink.user) : nullptr) {
+                    fill(*d);
+                    d->frame = g_stats.frames + 1;
+                    g_sink.publish(g_sink.user);
+                }
+            } else {
+                read_3d(nullptr);  // (the 3D renderer's lines are taken every frame: see read_3d)
+            }
         }
         soft_->VBlank();
     }
@@ -192,12 +195,35 @@ public:
     }
 
 private:
+    void fill(FrameData& d) {
+        d.lines = g_frames[g_back];
+        std::memcpy(d.lines.obj_a, g_obj[0], sizeof d.lines.obj_a);
+        std::memcpy(d.lines.obj_b, g_obj[1], sizeof d.lines.obj_b);
+        take(GPU, d);
+        read_3d(d.out3d);
+    }
+
+    // The 3D picture the frame's lines were drawn with, whole. By VBlank melonDS has finished it
+    // (Finish3DRendering comes just before), and the next starts at VCOUNT 215. Through GetLine, as the software
+    // renderer reads it, line by line: that applies the 3D X scroll and a frame left unfinished (AbortFrame: no 3D),
+    // and with the threaded renderer takes exactly the frame's 192 "line done" signals. With melonDS's software 2D
+    // drawing too (Mode::Record, Mode::Frames), the bench runs the 3D on this thread, where GetLine waits for nothing.
+    void read_3d(uint32_t* out) {
+        if (g_mode == Mode::Record || g_mode == Mode::Off) return;
+        melonDS::Renderer3D& r = soft_->rend3d();
+        for (int v = 0; v < 192; v++) {
+            const melonDS::u32* src = r.GetLine(v);
+            if (out) std::memcpy(out + v * 256, src, 256 * sizeof(uint32_t));
+        }
+    }
+
     std::unique_ptr<Soft> soft_;
 };
 
 }  // namespace
 
 void set_mode(Mode mode) { g_mode = mode; }
+void set_sink(const Sink& sink) { g_sink = sink; }
 Stats stats() { return g_stats; }
 const FrameLines* last_frame() { return g_have_last ? &g_frames[g_back ^ 1] : nullptr; }
 const FrameData* last_data() { return g_have_data ? &g_data[g_data_back ^ 1] : nullptr; }

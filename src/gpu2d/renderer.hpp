@@ -17,10 +17,21 @@ enum class Mode {
     Off,     // melonDS's software renderer, as upstream installs it
     Record,  // ours: records each line, melonDS's software renderer still draws
     Frames,  // as Record, and at the end of each frame takes everything else the GPU needs (last_data)
+    Gpu,     // ours only records and takes each frame's data for the sink: melonDS's software 2D draws nothing
+             // (its framebuffers keep what they had: the picture is the sink's to draw)
 };
 
 // Which renderer GPU::SetRenderer installs from now on (set before the runtime is created).
 void set_mode(Mode mode);
+
+// Mode::Gpu: where each frame's data goes, at the start of VBlank on the emulation's thread. acquire gives a FrameData
+// to fill (or null: the frame is skipped); publish hands it over once filled.
+struct Sink {
+    FrameData* (*acquire)(void* user) = nullptr;
+    void (*publish)(void* user) = nullptr;
+    void* user = nullptr;
+};
+void set_sink(const Sink& sink);
 
 struct Stats {
     uint64_t frames = 0;         // frames finished
