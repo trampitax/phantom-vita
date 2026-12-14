@@ -23,7 +23,9 @@ class Composer {
 public:
     // Needs a current GL context. False, with error() saying why, if anything fails. flip: vitaGL keeps its
     // render targets' rows the other way up from GL's (only a run can tell: the bench's gpu2d_flip).
-    bool init(bool flip = false);
+    // in_place (the Vita): the frame's data written straight into the texture's memory (after glFinish), else
+    // through glTexSubImage2D.
+    bool init(bool flip = false, bool in_place = true);
     // Where a shader that does not compile is written, as given to the compiler (prefix + its pass + ".txt").
     void set_source_dump(std::string prefix) { dump_prefix_ = std::move(prefix); }
     void shutdown();

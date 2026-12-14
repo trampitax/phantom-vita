@@ -19,7 +19,8 @@ namespace present {
 // it). Called before start. flip: see gpu2d::Composer::init. dumps, every: up to `dumps` frames, those whose number
 // is a multiple of `every`, written to <dump_prefix>-NNNNN.bin as they were composed: the FrameData, then every
 // picture of the composition (gpu2d::Composer::read_targets), for tools/gpu2d_replay to set beside the desktop's.
-void set_compose(bool flip, int dumps = 0, int every = 300, std::string dump_prefix = {});
+// in_place: the frame's data written straight into the texture (after glFinish), else by glTexSubImage2D.
+void set_compose(bool flip, int dumps = 0, int every = 300, std::string dump_prefix = {}, bool in_place = true);
 
 // Starts vitaGL and the present thread. `panel` is 960x544 RGBA (0xAABBGGRR), uploaded again whenever `panel_dirty`
 // is set. False if vitaGL did not start (the reason is in the log); nothing else is then usable.

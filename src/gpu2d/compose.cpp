@@ -322,7 +322,7 @@ void draw(const std::vector<Composer::Vertex>& v) {
 
 }  // namespace
 
-bool Composer::init(bool flip) {
+bool Composer::init(bool flip, bool in_place) {
     const std::string line = kLineCommon;
     program_ = program("merge", line + kMergeBody, kGlslComposeMain, kCgComposeMain, flip, dump_prefix_, error_,
                        notes_);
@@ -350,7 +350,7 @@ bool Composer::init(bool flip) {
         const SceGxmTextureType type = sceGxmTextureGetType(g);
         if (type == SCE_GXM_TEXTURE_LINEAR) mem_stride_ = unsigned(kRowBytes);
         else if (type == SCE_GXM_TEXTURE_LINEAR_STRIDED) mem_stride_ = sceGxmTextureGetStride(g);
-        if (mem_stride_) mem_ = static_cast<uint8_t*>(sceGxmTextureGetData(g));
+        if (mem_stride_ && in_place) mem_ = static_cast<uint8_t*>(sceGxmTextureGetData(g));
     }
 #else
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8UI, kRowTexels, kMemRows, 0, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, nullptr);

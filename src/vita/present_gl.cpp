@@ -40,6 +40,7 @@ bool g_composer_ok = false;
 int g_top_engine = 0;  // which engine's lines go on the top screen (POWCNT1's swap bit, as line 0 had it)
 uint64_t g_compose_us = 0;
 int g_dumps_left = 0, g_dump_every = 300;
+bool g_in_place = true;
 std::string g_dump_prefix;
 std::vector<uint8_t> g_dump_targets;
 
@@ -216,7 +217,8 @@ bool init_gl() {
         shark_install_log_cb(&shark_log);
         g_composer.set_source_dump("ux0:data/phantom-vita/gpu2d-");
         const uint64_t tc = now_us();
-        g_composer_ok = g_composer.init(g_flip);
+        g_composer_ok = g_composer.init(g_flip, g_in_place);
+        std::fprintf(stderr, "present: the frame's data written %s\n", g_in_place ? "in place" : "by glTexSubImage2D");
         std::fputs(g_composer.notes().c_str(), stderr);
         if (g_composer_ok)
             std::fprintf(stderr, "present: 2D composition ready (%.1f s; free: ram %u KiB, cdram %u KiB)\n",
@@ -335,7 +337,8 @@ void sink_publish(void*) {
 
 }  // namespace
 
-void set_compose(bool flip, int dumps, int every, std::string dump_prefix) {
+void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool in_place) {
+    g_in_place = in_place;
     g_compose = true;
     g_flip = flip;
     g_dumps_left = dumps;
