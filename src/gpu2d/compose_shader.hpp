@@ -36,7 +36,7 @@ precision highp usampler2D;
 #define I(x) int(x)
 #define GLOBAL
 #define UMOD(a, b) ((a) % (b))
-#define PIX(v) uint(floor((v) - 0.25))  // (the varying's pixel: see kCgPrelude)
+#define PIX(v) uint(floor(v))  // (the varying's pixel: see kCgPrelude)
 
 uniform usampler2D u_mem;    // the FrameData (RGBA8UI, 512 texels a row)
 uniform sampler2D u_obj;     // the sprite pass: OBJLine
@@ -70,11 +70,10 @@ inline constexpr const char* kCgPrelude = R"(
 #define I(x) ((int)(x))
 #define GLOBAL static
 #define UMOD(a, b) ((a) - U(floor((float(a) + 0.5) / float(b))) * (b))
-// The pixel a varying of whole pixels gives (v_pix). GL gives it at the pixel's centre (x + 0.5). The Vita, with the
-// quads half a pixel on (kCgVertex), gives it at the pixel's edge: run 22 (gpu2d_replay) had it truncate to the pixel
-// before, now and then; run 22.1, with floor(v - 0.25), always the one before, in both axes (v within x - 0.75 and
-// x + 0.25). Hence floor(v + 0.75): that pixel throughout that span.
-#define PIX(v) U(floor((v) + 0.75))
+// psp2 Cg turns a float into an integer to the nearest (GLSL: toward zero): so every float made an integer goes
+// through floor() first. (Runs 20.2-22.3: a pixel from its varying, x + 0.5, came out as x + 1 now and then, and a
+// sprite's number from v_id + 0.5 as the next sprite's: gpu2d_replay set the Vita's pictures beside the desktop's.)
+#define PIX(v) U(floor(v))
 #define vec2 float2
 #define vec3 float3
 #define vec4 float4
@@ -799,9 +798,7 @@ void main(float3 a_pos, float2 a_pix, float a_id, float4 out gl_Position : POSIT
           float out v_id : TEXCOORD1) {
     v_pix = a_pix;
     v_id = a_id;
-    // (half a pixel on, as the Vita samples a pixel half a pixel further than GL, at x + 1 and line + 1: so it takes
-    // the same pixels into each quad as GL, and v_pix at their centres; every target is 256x384)
-    gl_Position = float4(a_pos.xy + float2(1.0 / 256.0, 1.0 / 384.0), a_pos.z, 1.0);
+    gl_Position = float4(a_pos, 1.0);
 }
 )";
 
@@ -814,14 +811,14 @@ void main(float2 v_pix : TEXCOORD0, float v_id : TEXCOORD1, out float4 o_color :
 inline constexpr const char* kCgSpriteMain = R"(
 uniform float u_window;
 void main(float2 v_pix : TEXCOORD0, float v_id : TEXCOORD1, out float4 o_color : COLOR) {
-    uint id = U(v_id + 0.5);
+    uint id = U(floor(v_id + 0.5));
     o_color = sprite_pixel(PIX(v_pix.x), PIX(v_pix.y), id >> 7, id & 127u, u_window > 0.5);
 }
 )";
 
 inline constexpr const char* kCgBgMain = R"(
 void main(float2 v_pix : TEXCOORD0, float v_id : TEXCOORD1, out float4 o_color : COLOR) {
-    uint id = U(v_id + 0.5);
+    uint id = U(floor(v_id + 0.5));
     o_color = bg_pixel(PIX(v_pix.x), PIX(v_pix.y), id >> 2, id & 3u);
 }
 )";
