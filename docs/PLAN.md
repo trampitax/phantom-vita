@@ -437,6 +437,11 @@ On the desktop (gpu2d=2): every pixel the same as melonDS's over the walk (300 f
 game's start without a state (3000); no frame needed the first way; BGs drawn 3 times in the walk, 437 in the start.
 If the console's compiler refuses its shaders, the first way is used (the log says so). gpu2d_fast=0 asks for it.
 
+Run 28.1, the first with it on the Vita: 1801 of 1801 frames shown (1191 before), none by the first way; the 2D
+composition 9.3 ms of GPU (63.8 before), the CPU's layers 2.3 ms a frame on the present thread, 377 rectangles in 6
+draws; the whole picture about 18.6 ms, 3D and 2D. 19.1 frames/s emulated: the GPU no longer holds anything back, the
+emulation thread does (52 ms a frame: ARM9 and runtime 13.1, ARM7 12.7, scheduler 8.4, geometry 8.3, ARM9 I/O 4.1).
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).
