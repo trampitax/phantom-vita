@@ -485,7 +485,24 @@ runtime's slow memory path. (The runtime's ARM9 is four times as fast as the DS'
   Exact: the ARM7's trace is the same with and without, over the same three scripts.
 
 The 2D check is still exact on every frame, the 3D one gives the figures it gave. PC, the walk, gpu2d=3 gpu3d=2: 4.15 ms
-a frame of emulation before, 1.92 after. Config 30 for the Vita; not yet run there.
+a frame of emulation before, 1.92 after.
+
+Run 30, on the Vita: 27.3 frames/s (21.4 in run 29), every frame shown. Frames that draw 68 ms (99), the others 21.5 as
+before:
+
+| part, ms | light frames (2 in 3) | heavy frame (1 in 3) | the three together |
+|---|---:|---:|---:|
+| ARM9 and runtime | 1.3 | 30.1 | 32.6 |
+| ARM7 | 8.0 | 9.4 | 25.5 |
+| scheduler, without the render | 7.4 | 8.8 | 23.6 |
+| geometry engine | 0.3 | 12.0 | 12.6 |
+| render | 3.4 | 3.5 | 10.3 |
+| timers, DMA, ARM9 I/O | 0.7 | 4.1 | 5.5 |
+| all | 21.5 | 68.1 | 111 |
+
+The DS does those three frames, one new picture in this scene, in 50 ms: 27.3 frames/s is 46 % of full speed, 9 new
+pictures a second of the DS's 20 (of 30 where the game draws on one frame in two). What every frame pays (ARM7, scheduler,
+render) is now more than half of the total.
 
 ## Faults seen on the Vita, and what ended them
 
