@@ -38,6 +38,7 @@ public:
 
     struct Stats {
         uint64_t frames = 0, polygons = 0, draws = 0;
+        uint64_t repeated = 0;  // of the frames, those that were the one before again: not drawn
         uint64_t decoded = 0, uploaded = 0;  // textures decoded, and of them those whose texels had changed
         // frames profiled (set_profile), and their time in each part (µs, the GPU's included: glFinish after each)
         uint64_t profiled = 0, textures_us = 0, polygons_us = 0, ids_us = 0, final_us = 0;
@@ -88,6 +89,8 @@ private:
     size_t texture_bytes_ = 0;
     uint64_t contents_ = 0;  // counts the texture VRAM's contents seen
     uint32_t tex_version_ = 0, pal_version_ = 0;
+    uint64_t drawn_ = 0;  // the frame in final_ (Frame::recorded)
+    unsigned drawn_options_ = 0;
     Decoded decoded_;
     std::vector<Vertex> verts_;
     Stats stats_;

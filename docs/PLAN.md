@@ -504,6 +504,22 @@ The DS does those three frames, one new picture in this scene, in 50 ms: 27.3 fr
 pictures a second of the DS's 20 (of 30 where the game draws on one frame in two). What every frame pays (ARM7, scheduler,
 render) is now more than half of the total.
 
+### The scheduler: the sound, and the repeated 3D (2026-12-15)
+
+What melonDS's scheduler runs, timed by event on the PC: the sound mix 61 %, the screens' lines 36 % (the recording of
+the 2D and the 3D in them), RTC, divider and square root 3 %. In the game some 8 channels sound at once, all ADPCM; sound
+capture is on only in the intro.
+
+- **src/spu/spu.cpp** (`spu_fast`): what SPU::Mix does, each channel's 32 samples in one go instead of 16 channels for
+  every sample, idle channels passed over, the resampler's 16 additions with NEON. With capture on, a block ends at each
+  write to memory (channels may play it). Exact: every channel's state, the capture's memory and the output, hashed after
+  each mix (`spu_trace=1`), the same as melonDS's over the walk, the menus and the start (with capture); and the ARM7's
+  trace too.
+- **The 3D picture again**: the game makes a new one every second or third frame. In between, the frame's polygons are
+  no longer recorded and copied, nor drawn by the GPU: its last picture is still there. (melonDS's RenderFrameIdentical;
+  1,300 such frames of the walk and the menus compared whole, all the same.)
+- `timing=0` now turns off the render timers too (~800 clock reads a frame).
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

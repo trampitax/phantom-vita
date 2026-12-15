@@ -462,11 +462,12 @@ std::string report() {
     }
     if (g_gpu3d && g_r3d_ok) {
         const gpu3d::Renderer::Stats& s3 = g_r3d.stats();
-        const double f3 = s3.frames ? double(s3.frames) : 1.0;
+        const uint64_t drawn = s3.frames - s3.repeated;
+        const double f3 = drawn ? double(drawn) : 1.0;
         std::snprintf(buf, sizeof buf,
-                      "display: the 3D drawn on the GPU (gpu3d=2): %llu frames, per frame: %.0f polygons in %.1f "
+                      "display: the 3D drawn on the GPU (gpu3d=2): %llu frames, %llu of them drawn; per one drawn: %.0f polygons in %.1f "
                       "draws, submitting %.2f ms; textures decoded %llu times, uploaded %llu\n",
-                      static_cast<unsigned long long>(s3.frames), s3.polygons / f3, s3.draws / f3,
+                      static_cast<unsigned long long>(s3.frames), static_cast<unsigned long long>(drawn), s3.polygons / f3, s3.draws / f3,
                       g_r3d_us / f3 / 1000.0, static_cast<unsigned long long>(s3.decoded),
                       static_cast<unsigned long long>(s3.uploaded));
         r += buf;

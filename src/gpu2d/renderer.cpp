@@ -271,8 +271,18 @@ public:
             auto pal = GPU.VRAMDirty_TexPal.DeriveState(GPU.VRAMMap_TexPal, GPU);
             if (GPU.MakeVRAMFlat_TextureCoherent(tex)) g_tex_version++;
             if (GPU.MakeVRAMFlat_TexPalCoherent(pal)) g_pal_version++;
-            record_3d(GPU.GPU3D, g_3d_recorded);
             g_stats.frames_3d++;
+            // The game makes a new 3D picture every second or third frame: between them it is the same one (as far as
+            // melonDS knows, and where that could be out of date, the 3D switched off, the counts differ).
+            const melonDS::GPU3D& g = GPU.GPU3D;
+            const gpu3d::Frame& have = g_3d_recorded;
+            if (g.RenderFrameIdentical && have.recorded && have.polys.size() == g.RenderNumPolygons &&
+                have.dispcnt == g.RenderDispCnt && have.clear_attr1 == g.RenderClearAttr1 &&
+                have.clear_attr2 == g.RenderClearAttr2) {
+                g_stats.same_3d++;
+                return;
+            }
+            record_3d(g, g_3d_recorded);
             return;
         }
         soft_->Start3DRendering();  // (melonDS's renderer brings the flattened texture VRAM up to date first)
@@ -366,19 +376,21 @@ private:
         (void)d;
         gpu3d::Frame* f = g_sink.frame3d ? g_sink.frame3d(g_sink.user) : nullptr;
         if (!f) return;
-        f->dispcnt = g_3d_recorded.dispcnt;
-        f->alpha_ref = g_3d_recorded.alpha_ref;
-        f->clear_attr1 = g_3d_recorded.clear_attr1;
-        f->clear_attr2 = g_3d_recorded.clear_attr2;
-        std::memcpy(f->toon, g_3d_recorded.toon, sizeof f->toon);
-        std::memcpy(f->edge, g_3d_recorded.edge, sizeof f->edge);
-        f->fog_color = g_3d_recorded.fog_color;
-        f->fog_offset = g_3d_recorded.fog_offset;
-        f->fog_shift = g_3d_recorded.fog_shift;
-        std::memcpy(f->fog_density, g_3d_recorded.fog_density, sizeof f->fog_density);
-        f->polys = g_3d_recorded.polys;
-        f->verts = g_3d_recorded.verts;
-        f->recorded = g_3d_recorded.recorded;
+        if (f->recorded != g_3d_recorded.recorded) {  // (else it holds this one already)
+            f->dispcnt = g_3d_recorded.dispcnt;
+            f->alpha_ref = g_3d_recorded.alpha_ref;
+            f->clear_attr1 = g_3d_recorded.clear_attr1;
+            f->clear_attr2 = g_3d_recorded.clear_attr2;
+            std::memcpy(f->toon, g_3d_recorded.toon, sizeof f->toon);
+            std::memcpy(f->edge, g_3d_recorded.edge, sizeof f->edge);
+            f->fog_color = g_3d_recorded.fog_color;
+            f->fog_offset = g_3d_recorded.fog_offset;
+            f->fog_shift = g_3d_recorded.fog_shift;
+            std::memcpy(f->fog_density, g_3d_recorded.fog_density, sizeof f->fog_density);
+            f->polys = g_3d_recorded.polys;
+            f->verts = g_3d_recorded.verts;
+            f->recorded = g_3d_recorded.recorded;
+        }
         if (f->tex_version != g_tex_version || f->tex.size() != sizeof GPU.VRAMFlat_Texture) {
             f->tex.assign(GPU.VRAMFlat_Texture, GPU.VRAMFlat_Texture + sizeof GPU.VRAMFlat_Texture);
             f->tex_version = g_tex_version;

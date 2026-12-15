@@ -583,7 +583,7 @@ void* bench_thread(void* p) {
     opt.spu_batch = a.spu_batch;
     opt.sync_cycles = a.sync_cycles;
     opt.fps_probe = a.fps_probe;
-    ntr::set_render_timing(true);
+    ntr::set_render_timing(a.timing != 0);  // (it reads the clock ~800 times a frame)
     bench::probes_timing(a.timing);
     arm7::set_sleep(a.arm7_sleep);
 #ifndef __vita__
@@ -650,8 +650,8 @@ void* bench_thread(void* p) {
         report += line;
         if (g.frames_3d) {
             std::snprintf(line, sizeof line,
-                          "gpu2d: the 3D on the GPU: %llu 3D frames recorded; texture VRAM copied %llu times\n",
-                          (unsigned long long)g.frames_3d, (unsigned long long)g.tex_copies);
+                          "gpu2d: the 3D on the GPU: %llu 3D frames (%llu the one before again); texture VRAM copied %llu times\n",
+                          (unsigned long long)g.frames_3d, (unsigned long long)g.same_3d, (unsigned long long)g.tex_copies);
             report += line;
         }
         report += host.check_report();

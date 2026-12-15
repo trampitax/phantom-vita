@@ -49,6 +49,7 @@ struct Stats {
     uint64_t fill_us = 0, region_copies = 0;
     // set_gpu_3d: 3D frames recorded, and texture VRAM regions (texture, palettes) copied to the sink's frames
     uint64_t frames_3d = 0, tex_copies = 0;
+    uint64_t same_3d = 0;     // of those, the ones that were the one before again
 };
 Stats stats();
 

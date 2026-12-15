@@ -287,6 +287,14 @@ const Renderer::Texture& Renderer::texture_for(const Frame& f, uint32_t texparam
 
 void Renderer::draw(const Frame& f) {
     stats_.frames++;
+    // The picture already drawn, with the same textures: it is still in texture().
+    if (f.recorded && f.tex_version && f.pal_version && f.recorded == drawn_ && f.tex_version == tex_version_ &&
+        f.pal_version == pal_version_ && options_ == drawn_options_) {
+        stats_.repeated++;
+        return;
+    }
+    drawn_ = f.recorded;
+    drawn_options_ = options_;
     const bool profile = profile_;
     profile_ = false;
     auto t = std::chrono::steady_clock::now();
