@@ -520,6 +520,25 @@ capture is on only in the intro.
   1,300 such frames of the walk and the menus compared whole, all the same.)
 - `timing=0` now turns off the render timers too (~800 clock reads a frame).
 
+Runs 31 and 32 (`logs/results/bench-31-result.txt`, `bench-32-result.txt`; 1800 frames of the walk):
+
+| | run 30 | run 31 | run 32 (`timing=0`) |
+|---|---|---|---|
+| frames/s | 27.3 | 28.7 | 35.2 |
+| scheduler, ms a frame | 7.86 | 6.63 | not timed |
+
+The bench's own clock reads (`timing=16`) cost ~6.4 ms a frame: compare timed runs only with timed runs. 603 of 1801 3D
+pictures were drawn, the rest kept. Run 31's picture flickered a little (see the faults below).
+
+### The sound played (2026-12-15)
+
+Up to run 32 the bench mixed the game's sound and threw it away: the runtime hands the samples to `Host::on_audio`, and
+the bench's host had none. Now `src/vita/sound_vita.cpp` plays them (`sound`, on by default), on a thread of its own, from
+a queue (`src/bench/sound_queue.hpp`). While the game runs below full speed there are too few samples: the queue plays
+them more slowly instead of leaving holes, so the sound is slow and low in pitch, and right only at full speed. With the
+frame times of runs 31 and 32 on the PC: one gap, at the very start, at 0.48 and 0.59 of full speed on average; at full
+speed no gap. `sound_dump=1` (desktop) writes the samples to a file.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).
@@ -542,6 +561,12 @@ and then, and a sprite's number from `v_id + 0.5` as the next sprite's. Fix: eve
 through `floor()` first (`PIX`, the ids in `compose_shader.hpp`). A half-pixel shift of the geometry (run 22.1) and
 dropping the depth test for back-to-front drawing (run 22.3) were wrong guesses; the second stays (harmless, one
 buffer less).
+
+**The picture flickers a little** (run 31). Cause not found yet. New in that run: 3D pictures kept from the frame before.
+Suspected, not shown: the frames timed on the GPU (one in 16, a glFinish between the 3D's passes); a fault in such a
+picture would have lasted one refresh up to run 30, and three since. That timing is now off unless asked for
+(`gpu_profile`). Config 34 (`gpu3d_check`) has the Vita compare what it showed with a full draw, apart for the pictures
+drawn, timed and kept; config 35 (`gpu3d_repeat=0`) draws every one again.
 
 **How these were found:** config 22 (`gpu2d_dumps`, `gpu2d_dump_every`) writes frames as the Vita composed them,
 data and every pass's picture (`bench-NN-gpu2d-FFFFF.bin`); `build-desktop/bench/gpu2d_replay FILE.bin` composes

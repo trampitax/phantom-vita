@@ -87,6 +87,7 @@
 #include <psp2/power.h>
 
 #include "present_gl.hpp"
+#include "sound_vita.hpp"
 // The C heap and the main thread's stack (as eidos-vita sizes them, within ATTRIBUTE2=12's budget).
 extern "C" {
 unsigned int _newlib_heap_size_user = 240u * 1024u * 1024u;
@@ -152,6 +153,13 @@ struct Args {
     bool gx_trace = false;
     bool spu_fast = true;
     bool spu_trace = false;
+    // The present thread's tests (present::set_gpu3d_tests): one frame in N timed on the GPU; an unchanged 3D picture
+    // kept, not drawn again; one frame in N checked against a full draw
+    int gpu_profile = 0;
+    bool gpu3d_repeat = true;
+    int gpu3d_check = 0;
+    bool sound = true;        // the game's sound played (Vita)
+    bool sound_dump = false;  // the game's sound written to a file (desktop)
     int gpu3d_options = 0;  // gpu3d::Renderer::set_options: 1 no textures, 2 no edge marking (what costs what)
 
     // One key=value setting; false if the key is unknown.
@@ -189,6 +197,11 @@ struct Args {
         else if (k == "spu_fast") spu_fast = v != 0;
         else if (k == "spu_trace") spu_trace = v != 0;
         else if (k == "gx_trace") gx_trace = v != 0;
+        else if (k == "gpu_profile") gpu_profile = v;
+        else if (k == "gpu3d_repeat") gpu3d_repeat = v != 0;
+        else if (k == "gpu3d_check") gpu3d_check = v;
+        else if (k == "sound") sound = v != 0;
+        else if (k == "sound_dump") sound_dump = v != 0;
         else if (k == "gpu3d_options") gpu3d_options = v;
         else return false;
         return true;
@@ -196,14 +209,15 @@ struct Args {
 
     // Every setting, for the report: a run's result says how it was made.
     std::string describe() const {
-        char buf[400];
+        char buf[600];
         std::snprintf(buf, sizeof buf,
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
                       "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d gpu2d=%d "
-                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d arm7_fast=%d arm7_sleep=%d gx_fast=%d skip_waits=%d spu_fast=%d\n",
+                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d arm7_fast=%d arm7_sleep=%d gx_fast=%d skip_waits=%d spu_fast=%d "
+                      "gpu_profile=%d gpu3d_repeat=%d gpu3d_check=%d sound=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
                       sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d, gpu2d_flip, gpu2d_in_place, gpu3d, gpu3d_options, gpu2d_fast,
-                      arm7_fast, arm7_sleep, gx_fast, skip_waits, spu_fast);
+                      arm7_fast, arm7_sleep, gx_fast, skip_waits, spu_fast, gpu_profile, gpu3d_repeat, gpu3d_check, sound);
         return buf;
     }
 };
@@ -427,6 +441,19 @@ public:
         return frame_ < args_.frames;
     }
 
+#ifdef __vita__
+    void on_audio(const int16_t* samples, size_t frames) override {
+        if (args_.sound && measuring_) sound::write(samples, frames);  // (not the boot's)
+    }
+#else
+    // sound_dump=1: the samples, as they come, to <out>.s16 (48 kHz, stereo, 16 bits)
+    void on_audio(const int16_t* samples, size_t frames) override {
+        if (!args_.sound_dump || !measuring_) return;
+        if (!pcm_) pcm_ = std::fopen((args_.out.string() + ".s16").c_str(), "wb");
+        if (pcm_) std::fwrite(samples, 4, frames, pcm_);
+    }
+#endif
+
     void on_state_loaded(bool ok, const std::string& error) override {
         state_done_ = true;
         state_ok_ = ok;
@@ -436,6 +463,7 @@ public:
 
     ~BenchHost() override {
         if (csv_) std::fclose(csv_);
+        if (pcm_) std::fclose(pcm_);
     }
 
     std::string report() const {
@@ -517,6 +545,7 @@ private:
     uint32_t held_ = 0;
     double created_ms_ = now_ms(), boot_ms_ = 0, start_ms_ = 0, last_ms_ = 0;
     std::FILE* csv_ = nullptr;
+    std::FILE* pcm_ = nullptr;
     double last_host_ms_ = 0;
     Stats emu_, render_, wall_, host_, part_[bench::kParts], wait3d_, arm7_calls_, switches_;
 };
@@ -670,7 +699,11 @@ void* bench_thread(void* p) {
                       (unsigned long long)gx::bus_counts.waits, (unsigned long long)gx::bus_counts.turns);
         report += line;
     }
-    report = head + a.describe() + sys_start + report + ui::report() + system_line("end");
+    report = head + a.describe() + sys_start + report + ui::report() +
+#ifdef __vita__
+             sound::report() +
+#endif
+             system_line("end");
     std::fputs(report.c_str(), stderr);
     if (std::FILE* f = std::fopen(a.out.string().c_str(), "w")) {
         std::fputs(report.c_str(), f);
@@ -731,7 +764,9 @@ int main(int argc, char** argv) {
                              a.gpu2d_dump_every > 0 ? a.gpu2d_dump_every : 300, run_file("gpu2d").string(),
                              a.gpu2d_in_place, a.gpu3d >= 2, unsigned(a.gpu3d_options), a.gpu2d_fast);
     }
+    present::set_gpu3d_tests(a.gpu_profile, a.gpu3d_repeat, a.gpu3d_check);
     ui::init(a.gpu_display);
+    if (a.sound) sound::start();
     std::snprintf(name, sizeof name, "Run %02d", run);
     ui::status(name);
 #else

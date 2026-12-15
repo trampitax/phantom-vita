@@ -45,7 +45,15 @@ gpu3d::Renderer g_r3d;
 bool g_r3d_ok = false;
 uint64_t g_r3d_us = 0;
 unsigned g_r3d_options = 0;
-uint64_t g_profiled = 0, g_compose_gpu_us = 0;  // one frame in 16 timed with the GPU's time (glFinish)
+uint64_t g_profiled = 0, g_compose_gpu_us = 0;  // one frame in g_profile_every timed with the GPU's time (glFinish)
+int g_profile_every = 0, g_check_every = 0;    // set_gpu3d_tests
+bool g_repeat = true;
+// set_gpu3d_tests's check, by how the frame's 3D came about: drawn, drawn and timed, kept from the frame before
+struct Check {
+    uint64_t frames = 0, bad_3d = 0, bad_2d = 0, pixels_3d = 0, pixels_2d = 0;
+};
+Check g_checks[3];
+const char* const kCheckNames[3] = {"drawn", "drawn and timed", "kept"};
 int g_top_engine = 0;  // which engine's lines go on the top screen (POWCNT1's swap bit, as line 0 had it)
 uint64_t g_compose_us = 0;
 int g_dumps_left = 0, g_dump_every = 300;
@@ -66,6 +74,38 @@ void dump_frame(const gpu2d::FrameData& d) {
     if (f) std::fclose(f);
     std::fprintf(stderr, "present: frame %lu %s %s\n", static_cast<unsigned long>(d.frame),
                  ok ? "written to" : "could not be written to", path.c_str());
+}
+
+// The frame just composed, drawn again from nothing and compared (set_gpu3d_tests). Leaves the new pictures, so what
+// is shown after a check is the full draw's.
+void check_frame(const gpu2d::FrameData& d, const gpu3d::Frame& f, int kind) {
+    static std::vector<uint32_t> first3, first2, again3, again2;
+    glFinish();
+    g_r3d.read(first3);
+    g_composer.read(first2);
+    g_r3d.set_profile(false);
+    g_r3d.forget();
+    g_r3d.draw(f);
+    glFinish();
+    g_composer.compose(d, g_r3d.texture());
+    glFinish();
+    g_r3d.read(again3);
+    g_composer.read(again2);
+    auto differ = [](const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) {
+        uint64_t n = 0;
+        for (size_t i = 0; i < a.size(); i++) n += a[i] != b[i];
+        return n;
+    };
+    const uint64_t n3 = differ(first3, again3), n2 = differ(first2, again2);
+    Check& c = g_checks[kind];
+    c.frames++;
+    c.bad_3d += n3 != 0, c.bad_2d += n2 != 0;
+    c.pixels_3d += n3, c.pixels_2d += n2;
+    static int lines = 0;
+    if ((n3 || n2) && lines++ < 40)
+        std::fprintf(stderr, "check: frame %lu (3D %s): %lu pixels of the 3D and %lu of the screens differ from a full draw\n",
+                     static_cast<unsigned long>(d.frame), kCheckNames[kind], static_cast<unsigned long>(n3),
+                     static_cast<unsigned long>(n2));
 }
 
 const uint32_t* g_panel = nullptr;
@@ -238,6 +278,7 @@ bool init_gl() {
             g_r3d.set_source_dump("ux0:data/phantom-vita/gpu3d-");
             g_r3d_ok = g_r3d.init(g_flip);
             g_r3d.set_options(g_r3d_options);
+            g_r3d.set_repeat(g_repeat);
             std::fputs(g_r3d.notes().c_str(), stderr);
             if (g_r3d_ok) std::fprintf(stderr, "present: 3D on the GPU ready (%.1f s)\n", (now_us() - t3) / 1e6);
             else std::fprintf(stderr, "present: 3D on the GPU failed: %s\n", g_r3d.error().c_str());
@@ -289,7 +330,8 @@ int thread_main(SceSize, void*) {
             const gpu2d::FrameData& d = *g_data[g_read];
             if (g_composer_ok) {
                 unsigned tex3d = 0;
-                const bool profile = g_gpu3d && g_presents % 16 == 0;
+                const bool profile = g_gpu3d && g_profile_every > 0 && g_presents % unsigned(g_profile_every) == 0;
+                const uint64_t kept = g_r3d.stats().repeated;
                 if (g_gpu3d && d.gpu3d) {
                     g_r3d.set_profile(profile);
                     const uint64_t t3 = now_us();
@@ -304,6 +346,8 @@ int thread_main(SceSize, void*) {
                     g_compose_gpu_us += now_us() - tc;
                     g_profiled++;
                 }
+                if (g_check_every > 0 && g_gpu3d && d.gpu3d && g_presents % unsigned(g_check_every) == 0)
+                    check_frame(d, g_frames3d[g_read], g_r3d.stats().repeated != kept ? 2 : profile ? 1 : 0);
                 if (g_dumps_left > 0 && g_dump_every > 0 && d.frame % uint64_t(g_dump_every) == 0) {
                     g_dumps_left--;
                     dump_frame(d);
@@ -397,6 +441,12 @@ void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool 
     gpu2d::set_gpu_3d(gpu3d);
 }
 
+void set_gpu3d_tests(int profile, bool repeat, int check) {
+    g_profile_every = profile;
+    g_repeat = repeat;
+    g_check_every = check;
+}
+
 bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty) {
     g_panel = panel;
     g_panel_dirty = panel_dirty;
@@ -471,9 +521,20 @@ std::string report() {
                       g_r3d_us / f3 / 1000.0, static_cast<unsigned long long>(s3.decoded),
                       static_cast<unsigned long long>(s3.uploaded));
         r += buf;
+        for (int i = 0; i < 3 && g_check_every > 0; i++) {
+            const Check& c = g_checks[i];
+            std::snprintf(buf, sizeof buf,
+                          "check: 3D %s: %llu frames against a full draw; the 3D differed in %llu (%llu pixels), the "
+                          "screens in %llu (%llu pixels)\n",
+                          kCheckNames[i], static_cast<unsigned long long>(c.frames),
+                          static_cast<unsigned long long>(c.bad_3d), static_cast<unsigned long long>(c.pixels_3d),
+                          static_cast<unsigned long long>(c.bad_2d), static_cast<unsigned long long>(c.pixels_2d));
+            r += buf;
+        }
+        if (!g_profiled) return r;
         const double p = s3.profiled ? double(s3.profiled) : 1.0;
         std::snprintf(buf, sizeof buf,
-                      "display: one frame in 16 timed to the GPU's end (glFinish), ms: 3D set-up and textures %.2f, polygons %.2f, "
+                      "display: some frames timed to the GPU's end (glFinish), ms: 3D set-up and textures %.2f, polygons %.2f, "
                       "IDs %.2f, final %.2f; 2D composition %.2f (%llu frames)\n",
                       s3.textures_us / p / 1000.0, s3.polygons_us / p / 1000.0, s3.ids_us / p / 1000.0,
                       s3.final_us / p / 1000.0, g_profiled ? g_compose_gpu_us / double(g_profiled) / 1000.0 : 0.0,

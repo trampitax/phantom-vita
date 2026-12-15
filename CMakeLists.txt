@@ -103,7 +103,7 @@ endforeach()
 
 if(VITA)
   include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
-  target_sources(ph_bench PRIVATE src/vita/ui_vita.cpp src/vita/present_gl.cpp src/vita/melon_sync_vita.cpp
+  target_sources(ph_bench PRIVATE src/vita/ui_vita.cpp src/vita/present_gl.cpp src/vita/sound_vita.cpp src/vita/melon_sync_vita.cpp
     src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp)
   target_include_directories(ph_bench PRIVATE src/vita src/gpu3d)
   # melonDS's semaphores and mutexes on the kernel's objects (src/vita/melon_sync_vita.cpp), in place of upstream's.
@@ -126,7 +126,7 @@ if(VITA)
   # vitaGL (LGPL-3.0) and what it needs: shaders are compiled on the console (libshacccg.suprx, which DSVita needs too).
   target_link_libraries(ph_bench PRIVATE vitaGL vitashark SceShaccCgExt mathneon SceShaccCg_stub SceGxm_stub
     SceKernelDmacMgr_stub SceCommonDialog_stub SceAppMgr_stub SceIme_stub)
-  target_link_libraries(ph_bench PRIVATE SceDisplay_stub SceSysmodule_stub ScePower_stub SceSysmem_stub SceAppUtil_stub pthread)
+  target_link_libraries(ph_bench PRIVATE SceDisplay_stub SceAudio_stub SceSysmodule_stub ScePower_stub SceSysmem_stub SceAppUtil_stub pthread)
   # libstdc++ reaches pthread through weak references (gthr-default.h), and the linker turns a call to a weak symbol
   # nothing else links into a nop. pthread_cancel tells it threads exist (without it std::thread throws); without
   # pthread_once a function-static's guard locks a null mutex; without pthread_cond_* a condition_variable never waits.

@@ -51,6 +51,10 @@ public:
     // pass it needs).
     enum : unsigned { kNoTextures = 1, kNoEdges = 2 };
     void set_options(unsigned options) { options_ = options; }
+    // Whether a picture that has not changed is kept (the default) or drawn again all the same.
+    void set_repeat(bool keep) { keep_ = keep; }
+    // The next draw draws, whatever it is given.
+    void forget() { drawn_ = 0; }
 
     struct Vertex {
         float x, y, z, w;  // clip space
@@ -94,7 +98,7 @@ private:
     Decoded decoded_;
     std::vector<Vertex> verts_;
     Stats stats_;
-    bool profile_ = false;
+    bool profile_ = false, keep_ = true;
     unsigned options_ = 0;
 };
 

@@ -27,6 +27,12 @@ namespace present {
 void set_compose(bool flip, int dumps = 0, int every = 300, std::string dump_prefix = {}, bool in_place = true,
                  bool gpu3d = false, unsigned gpu3d_options = 0, bool fast = true);
 
+// With gpu3d, before start. profile: one frame in `profile` timed part by part (glFinish after each), 0 none.
+// repeat: a 3D picture that has not changed is not drawn again (gpu3d::Renderer::set_repeat). check: one frame in
+// `check` is drawn and composed a second time, from nothing, and both its pictures set beside the first ones (slow;
+// 0 none): whether what was shown is what a full draw gives, apart for the pictures kept, timed and neither.
+void set_gpu3d_tests(int profile, bool repeat, int check);
+
 // Starts vitaGL and the present thread. `panel` is 960x544 RGBA (0xAABBGGRR), uploaded again whenever `panel_dirty`
 // is set. False if vitaGL did not start (the reason is in the log); nothing else is then usable.
 bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty);
