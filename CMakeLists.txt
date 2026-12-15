@@ -100,6 +100,12 @@ target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS3NDSC1EONS_7NDSArgsE
 foreach(sym _ZN7melonDS5GPU3D6VBlankEv _ZN7melonDS5GPU3D5ResetEv _ZN7melonDS5GPU3D11DoSavestateEPNS_9SavestateE)
   target_link_options(ph_bench PRIVATE "-Wl,--wrap=${sym}")
 endforeach()
+# The sound mixed on a thread of its own (src/spu/spu.cpp): whatever else touches the SPU waits for it.
+foreach(sym 5Read8Ej 6Read16Ej 6Read32Ej 6Write8Ejh 7Write16Ejt 7Write32Ejj 11SetPowerCntEj 7SetBiasEt 5ResetEv 4StopEv
+    11DoSavestateEPNS_9SavestateE 10ReadOutputEPsi D1Ev)
+  target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS3SPU${sym}")
+endforeach()
+target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZNK7melonDS3SPU13GetOutputSizeEv")
 # (NDS::RunSystem takes a u64: unsigned long on 64-bit Linux, unsigned long long elsewhere.)
 if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT WIN32)
   set(PROBE_RUN_SYSTEM _ZN7melonDS3NDS9RunSystemEm)

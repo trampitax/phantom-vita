@@ -591,6 +591,23 @@ refresh that draws went from 53.9 to 42.4 ms, the two others are as they were (1
 Timed, the geometry went from 4.2 to 0.55 ms a frame, with the rest unchanged: ARM9+runtime 9.0, ARM7 8.1, scheduler 6.7, 2D recording
 3.0.
 
+### The sound mixed on a thread of its own (2026-12-16)
+
+`spu_thread` (0, off, until it has run on the Vita). The mix is most of the scheduler's time, and little waits for it: the ARM7's
+reads and writes of the sound registers, the next mix, the frame's end. `src/spu/spu.cpp` gives each mix (32 samples, some 17 a
+frame) to another thread, and melonDS's functions that touch the SPU wait for it first (`--wrap`).
+
+- **Memory**: the channels read it 16 bytes at a time, in an order their state settles beforehand. So the emulation copies
+  the bytes a mix may read when its event comes, and what the game writes meanwhile changes nothing. No read went past
+  the copy in the walk, the menus and the start (the count is in the report; such a read would go to memory).
+- **A mix not begun when it is needed** is done by who needs it, so the thread never holds the emulation up for longer than the
+  mix itself. Sound capture writes to memory: those mixes stay where they were.
+- **Waking the thread** costs more than the mix on the PC (scheduler 0.2 to 0.6 ms a frame), which says little about the Vita's
+  kernel. So there are two ways: 1 wakes it for each mix, 2 has it look for one every 100 us.
+
+Exact: the SPU's state after each mix (`spu_trace`) and, with the thread really running alongside, every sample that comes
+out (`sound_dump`), the same as without it, over the same three scripts. Configs 40 (woken), 41 (looks), 42 (40, timed).
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

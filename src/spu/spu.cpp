@@ -1,7 +1,13 @@
 #include "spu.hpp"
 
 #include "melon_open.hpp"
+#include "signal.hpp"
 #include "vec.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <thread>
 
 namespace melonDS {
 extern int FfccSpuBatch;  // (upstream's patched SPU.cpp: output samples per event)
@@ -55,6 +61,8 @@ alignas(16) const int16_t kStep[33][16] = {
 
 namespace spu {
 
+Counts counts;
+
 namespace {
 
 using melonDS::SPU;
@@ -77,8 +85,79 @@ constexpr int kBlock = 32;
 
 // ---- one channel ----
 
+// The 16 bytes or less that SPUChannel::FIFO_BufferData reads next, from where `offset` is. False: none (the end).
+struct Burst {
+    u32 offset, bytes;
+};
+INLINE bool next_burst(const SPUChannel& c, u32 offset, Burst& b) {
+    const u32 total = c.LoopPos + c.Length;
+    if (offset >= total) {
+        const u32 repeat = (c.Cnt >> 27) & 3;
+        if (repeat & 1) offset = c.LoopPos;
+        else if (repeat & 2) return false;
+    }
+    b = {offset, offset + 16 > total ? total - offset : 16};
+    return true;
+}
+
+// The bursts a mix may come to read, copied from memory beforehand, for the thread.
+constexpr int kBursts = 48;
+struct Copied {
+    int count, used;
+    u32 words[kBursts * 4];
+} copied[16];
+bool g_from_copy = false;
+
+void refill_from_copy(SPUChannel& c) {
+    Copied& k = copied[c.Num];
+    Burst b;
+    if (!next_burst(c, c.FIFOReadOffset, b)) return;
+    if (k.used == k.count) {
+        counts.unforeseen++;
+        c.FIFO_BufferData();
+        return;
+    }
+    const u32* from = &k.words[4 * k.used++];
+    for (u32 i = 0; i < b.bytes; i += 4) {
+        c.FIFO[c.FIFOWritePos] = *from++;
+        c.FIFOWritePos = (c.FIFOWritePos + 1) & 7;
+    }
+    c.FIFOReadOffset = b.offset + b.bytes;
+    c.FIFOLevel += b.bytes;
+}
+
+// Copies what `c` may read in a mix of `cycles` in all. False if that is too much, or hard to tell.
+bool copy_ahead(SPUChannel& c, u32 cycles) {
+    Copied& k = copied[c.Num];
+    k.count = k.used = 0;
+    const u32 type = (c.Cnt >> 29) & 3;
+    if (!(c.Cnt >> 31) || type == 3 || c.Length + c.LoopPos < 16) return true;
+    if (c.Length < 16) return false;
+    const u32 steps = (std::max<u32>(c.Timer, c.TimerReload) + cycles) / (0x10000 - c.TimerReload) + 1;
+    if (steps > 1024) return false;
+    // (ADPCM: the header, and one byte more at each loop)
+    const u32 bytes = type == 0 ? steps : type == 1 ? 2 * steps : steps / 2 + steps / 32 + 6;
+    // (a read may call for a burst, and a loop's last one may be short)
+    const u32 bursts = 2 * (bytes / 16) + 4 + (c.KeyOn ? 2 : 0);
+    if (bursts > u32(kBursts)) return false;
+    const melonDS::NDS& n = c.NDS;
+    u32 offset = c.KeyOn ? 0 : c.FIFOReadOffset;
+    Burst b;
+    for (; k.count < int(bursts) && next_burst(c, offset, b); k.count++) {
+        const u32 addr = c.SrcAddr + b.offset;
+        u32* const to = &k.words[4 * k.count];
+        if (addr >> 24 == 2 && (addr + 12) >> 24 == 2 && b.bytes == 16 && (addr & n.MainRAMMask) + 16 <= n.MainRAMMask + 1)
+            std::memcpy(to, n.MainRAM + (addr & n.MainRAMMask), 16);
+        else
+            for (u32 i = 0; i < b.bytes; i += 4) to[i / 4] = addr >= 0x4000 ? c.NDS.ARM7Read32(addr + i) : 0;
+        offset = b.offset + b.bytes;
+    }
+    return true;
+}
+
 // 16 bytes more for the channel's FIFO (SPUChannel::FIFO_BufferData, with main RAM read directly).
 void refill(SPUChannel& c) {
+    if (g_from_copy) return refill_from_copy(c);
     const u32 total = c.LoopPos + c.Length;
     const u32 addr = c.SrcAddr + c.FIFOReadOffset;
     if (addr >> 24 != 2 || (addr + 12) >> 24 != 2 || c.FIFOReadOffset + 16 > total) {
@@ -186,7 +265,17 @@ template <int type, typename Put>
 void run(SPUChannel& c, int n, u32 cycles, Put put) {
     if (type < 3 && c.Length + c.LoopPos < 16) return;
     if (c.KeyOn) {
-        c.Start();
+        if (g_from_copy && type < 3) {  // (Start, its two bursts from the copy)
+            const u32 cnt = c.Cnt;
+            c.Cnt |= 3u << 29;  // (as if it had nothing to read)
+            c.Start();
+            c.Cnt = cnt;
+            c.Pos = -3;
+            refill(c);
+            refill(c);
+        } else {
+            c.Start();
+        }
         c.KeyOn = false;
     }
     Adpcm a{c.ADPCMVal, c.ADPCMIndex, c.ADPCMCurByte};
@@ -315,7 +404,87 @@ void mix_block(SPU& s, int n, u32 cycles) {
     }
 }
 
+void mix_all(SPU& s, int batch, u32 cycles) {
+    for (int left = batch; left > 0;) {
+        int count = std::min(left, kBlock);
+        if (s.Cnt & (1 << 15))
+            for (const auto& u : s.Capture) count = until_write(u, count, cycles);
+        mix_block(s, count, cycles);
+        left -= count;
+    }
+}
+
+// ---- the thread ----
+
+enum { kIdle, kGiven, kBegun };
+std::atomic<int> g_state{kIdle};
+gx::Signal* g_signal = nullptr;  // (never destroyed: the thread waits on it to the end of the program)
+bool g_threaded = false;
+bool g_polls = false;  // the thread looks for work every 100 us, not woken: giving it costs nothing, but it begins later
+struct {
+    SPU* spu;
+    int batch;
+    u32 cycles;
+} g_job;
+
+// The mix that was given, if nobody has begun it.
+bool begin_job() {
+    int given = kGiven;
+    if (!g_state.compare_exchange_strong(given, kBegun)) return false;
+    g_from_copy = true;
+    mix_all(*g_job.spu, g_job.batch, g_job.cycles);
+    g_from_copy = false;
+    g_state.store(kIdle);
+    return true;
+}
+
+void nap() {
+#ifdef __vita__
+    sceKernelDelayThread(100);
+#else
+    std::this_thread::sleep_for(std::chrono::microseconds(100));
+#endif
+}
+
+[[noreturn]] void thread_loop() {
+    for (;;) {
+        if (g_polls) nap();
+        else g_signal->wait();
+        begin_job();
+    }
+}
+
+void start_thread() {
+    g_signal = new gx::Signal;
+#ifdef __vita__
+    // (before the others: it has little to do, and soon after someone waits for it)
+    const SceUID t = sceKernelCreateThread(
+        "sound mix", [](SceSize, void*) -> int { thread_loop(); }, 0x10000100 - 16, 64 * 1024, 0, 0, nullptr);
+    const int r = t < 0 ? t : sceKernelStartThread(t, 0, nullptr);
+    if (r < 0) {
+        std::fprintf(stderr, "spu: cannot start the mixing thread (0x%08x); working without it\n", unsigned(r));
+        g_threaded = false;
+    }
+#else
+    std::thread(thread_loop).detach();
+#endif
+}
+
+// Gives the mix to the thread. False if it has to be done here.
+bool give(SPU& s, int batch, u32 cycles) {
+    if ((s.Capture[0].Cnt | s.Capture[1].Cnt) & 0x80) return false;
+    if (s.Cnt & (1 << 15))
+        for (SPUChannel& c : s.Channels)
+            if (!copy_ahead(c, cycles * u32(batch))) return false;
+    g_job = {&s, batch, cycles};
+    g_state.store(kGiven);
+    if (!g_polls) g_signal->post();
+    counts.given++;
+    return true;
+}
+
 void mix(void* that, u32 cycles) {
+    finish();
     SPU& s = *static_cast<SPU*>(that);
     melonDS::NDS& n = s.NDS;
     const int batch = std::max(melonDS::FfccSpuBatch, 1);
@@ -325,28 +494,59 @@ void mix(void* that, u32 cycles) {
         if (g_after) g_after(s);
         return;
     }
-    for (int left = batch; left > 0;) {
-        int count = std::min(left, kBlock);
-        if (s.Cnt & (1 << 15))
-            for (const auto& u : s.Capture) count = until_write(u, count, cycles);
-        mix_block(s, count, cycles);
-        left -= count;
-    }
+    counts.mixes++;
+    if (!g_threaded || !give(s, batch, cycles)) mix_all(s, batch, cycles);
     if (n.Mic.OpenMask) {
         for (int i = 0; i < batch; i++) n.Mic.Advance(cycles << 1);
     } else {
         n.Mic.CycleCount = 0;
     }
     n.ScheduleEvent(melonDS::Event_SPU, true, s.MixInterval * batch, 0, s.MixInterval >> 1);
-    if (g_after) g_after(s);
+    if (g_after) finish(), g_after(s);
 }
 
 }  // namespace
 
-void install(melonDS::NDS& n, bool ours, void (*after)(SPU&)) {
+void finish() {
+    if (g_state.load(std::memory_order_acquire) == kIdle) return;
+    if (begin_job()) {
+        counts.taken_back++;
+        return;
+    }
+    counts.waits++;
+    while (g_state.load(std::memory_order_acquire) != kIdle) gx::spin();
+}
+
+void install(melonDS::NDS& n, bool ours, int threaded, void (*after)(SPU&)) {
+    finish();
     g_ours = ours;
     g_after = after;
+    g_threaded = threaded && ours;
+    g_polls = threaded >= 2;
+    if (g_threaded && !g_signal) start_thread();
     n.SchedList[melonDS::Event_SPU].Funcs[0] = mix;
 }
 
 }  // namespace spu
+
+// Everything of melonDS's that touches the SPU's state, after the mix in hand (linked with -Wl,--wrap).
+#define AFTER_MIX(ret, sym, params, args)           \
+    extern "C" ret __real_##sym params;             \
+    extern "C" ret __wrap_##sym params {            \
+        spu::finish();                              \
+        return __real_##sym args;                   \
+    }
+AFTER_MIX(uint8_t, _ZN7melonDS3SPU5Read8Ej, (melonDS::SPU* s, uint32_t a), (s, a))
+AFTER_MIX(uint16_t, _ZN7melonDS3SPU6Read16Ej, (melonDS::SPU* s, uint32_t a), (s, a))
+AFTER_MIX(uint32_t, _ZN7melonDS3SPU6Read32Ej, (melonDS::SPU* s, uint32_t a), (s, a))
+AFTER_MIX(void, _ZN7melonDS3SPU6Write8Ejh, (melonDS::SPU* s, uint32_t a, uint8_t v), (s, a, v))
+AFTER_MIX(void, _ZN7melonDS3SPU7Write16Ejt, (melonDS::SPU* s, uint32_t a, uint16_t v), (s, a, v))
+AFTER_MIX(void, _ZN7melonDS3SPU7Write32Ejj, (melonDS::SPU* s, uint32_t a, uint32_t v), (s, a, v))
+AFTER_MIX(void, _ZN7melonDS3SPU11SetPowerCntEj, (melonDS::SPU* s, uint32_t v), (s, v))
+AFTER_MIX(void, _ZN7melonDS3SPU7SetBiasEt, (melonDS::SPU* s, uint16_t v), (s, v))
+AFTER_MIX(void, _ZN7melonDS3SPU5ResetEv, (melonDS::SPU* s), (s))
+AFTER_MIX(void, _ZN7melonDS3SPU4StopEv, (melonDS::SPU* s), (s))
+AFTER_MIX(void, _ZN7melonDS3SPU11DoSavestateEPNS_9SavestateE, (melonDS::SPU* s, melonDS::Savestate* f), (s, f))
+AFTER_MIX(int, _ZNK7melonDS3SPU13GetOutputSizeEv, (const melonDS::SPU* s), (s))
+AFTER_MIX(int, _ZN7melonDS3SPU10ReadOutputEPsi, (melonDS::SPU* s, int16_t* to, int n), (s, to, n))
+AFTER_MIX(void, _ZN7melonDS3SPUD1Ev, (melonDS::SPU* s), (s))

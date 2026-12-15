@@ -30,6 +30,7 @@
 //   gx_fast 1|0: the geometry engine by src/gx, or by melonDS; the same result either way.
 //   skip_waits 1|0 (with gx_fast): loops that wait for the geometry engine or the divider cut short (src/gx/gx.hpp).
 //   spu_fast 1|0: the sound mixed by src/spu, or by melonDS; the same samples either way.
+//   spu_thread 0|1|2 (with spu_fast): 1, 2 on a thread of its own, the same samples too (src/spu/spu.hpp).
 //   spu_trace 1 (desktop): the sound after each mix, hashed into <out>.spu (src/desktop/spu_trace.hpp).
 //   gx_instant 0|1|2 (with gx_fast): the geometry engine taking no time (src/gx/gx.hpp), which is not melonDS's
 //     timing; 1 in place, 2 on a thread of its own, the same result.
@@ -71,6 +72,7 @@
 #include "calls.hpp"
 #include "memory.hpp"
 #include "probes.hpp"
+#include "spu.hpp"
 #include "gx.hpp"
 #include "sleep.hpp"
 #include "renderer.hpp"
@@ -158,6 +160,7 @@ struct Args {
     bool gx_trace = false;
     bool arm9_calls = true;  // the recompiled game's computed calls by src/arm9/calls.cpp
     bool spu_fast = true;
+    int spu_thread = 0;
     bool spu_trace = false;
     // The present thread's tests (present::set_gpu3d_tests): one frame in N timed on the GPU; an unchanged 3D picture
     // kept, not drawn again; one frame in N checked against a full draw
@@ -202,6 +205,7 @@ struct Args {
         else if (k == "skip_waits") skip_waits = v != 0;
         else if (k == "gx_instant") gx_instant = v;
         else if (k == "spu_fast") spu_fast = v != 0;
+        else if (k == "spu_thread") spu_thread = v;
         else if (k == "spu_trace") spu_trace = v != 0;
         else if (k == "gx_trace") gx_trace = v != 0;
         else if (k == "arm9_calls") arm9_calls = v != 0;
@@ -221,11 +225,11 @@ struct Args {
         std::snprintf(buf, sizeof buf,
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
                       "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d gpu2d=%d "
-                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d arm7_fast=%d arm7_sleep=%d gx_fast=%d skip_waits=%d gx_instant=%d spu_fast=%d "
+                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d arm7_fast=%d arm7_sleep=%d gx_fast=%d skip_waits=%d gx_instant=%d spu_fast=%d spu_thread=%d "
                       "gpu_profile=%d gpu3d_repeat=%d gpu3d_check=%d sound=%d arm9_calls=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
                       sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d, gpu2d_flip, gpu2d_in_place, gpu3d, gpu3d_options, gpu2d_fast,
-                      arm7_fast, arm7_sleep, gx_fast, skip_waits, gx_instant, spu_fast, gpu_profile, gpu3d_repeat, gpu3d_check, sound, arm9_calls);
+                      arm7_fast, arm7_sleep, gx_fast, skip_waits, gx_instant, spu_fast, spu_thread, gpu_profile, gpu3d_repeat, gpu3d_check, sound, arm9_calls);
         return buf;
     }
 };
@@ -629,11 +633,11 @@ void* bench_thread(void* p) {
     const bool trace_gx = a.gx_trace && gx_trace::open((a.out.string() + ".gx").c_str());
     bench::probes_gx(a.gx_fast, trace_gx ? gx_trace::after : nullptr);
     const bool trace_spu = a.spu_trace && spu_trace::open((a.out.string() + ".spu").c_str());
-    bench::probes_spu(a.spu_fast, trace_spu ? spu_trace::after : nullptr);
+    bench::probes_spu(a.spu_fast, a.spu_thread, trace_spu ? spu_trace::after : nullptr);
 #else
     bench::probes_arm7(a.arm7_fast, nullptr);
     bench::probes_gx(a.gx_fast, nullptr);
-    bench::probes_spu(a.spu_fast, nullptr);
+    bench::probes_spu(a.spu_fast, a.spu_thread, nullptr);
 #endif
     gpu2d::set_record_3d(a.gpu3d >= 1);
 #ifdef PH_GPU2D_HARNESS
@@ -714,6 +718,14 @@ void* bench_thread(void* p) {
         }
         std::snprintf(line, sizeof line, "waits: %llu loops cut short, %llu turns not taken\n",
                       (unsigned long long)gx::bus_counts.waits, (unsigned long long)gx::bus_counts.turns);
+        report += line;
+    }
+    if (a.spu_thread) {
+        const spu::Counts& c = spu::counts;
+        char line[256];
+        std::snprintf(line, sizeof line, "sound mix on its own thread: %llu of %llu mixes, %llu taken back, %llu waited for, %llu "
+                      "reads not foreseen\n", (unsigned long long)c.given, (unsigned long long)c.mixes,
+                      (unsigned long long)c.taken_back, (unsigned long long)c.waits, (unsigned long long)c.unforeseen);
         report += line;
     }
     report = head + a.describe() + sys_start + report + ui::report() +

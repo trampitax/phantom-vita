@@ -9,6 +9,8 @@
 // The state stays in melonDS's SPU, in its form. Samples are added to its band-limited resampler (blip_buf) with NEON.
 #pragma once
 
+#include <cstdint>
+
 namespace melonDS {
 class NDS;
 class SPU;
@@ -18,6 +20,21 @@ namespace spu {
 
 // Takes the sound's events of this console, once and for all; `after`, if any, is called after each. With `ours` off
 // melonDS still mixes (for comparing).
-void install(melonDS::NDS& n, bool ours, void (*after)(melonDS::SPU&));
+//
+// With `threaded` (1: the thread is woken for each mix; 2: it looks for one every 100 us) each mix is done on a thread of its own, with the same result. What it needs of the DS's memory (the
+// next bytes of each channel's sound) is copied when the event comes; the rest is the SPU's own, and everything of
+// melonDS's that touches it waits for the mix first (finish(), through the linker's --wrap). A mix the thread has not
+// begun by then is done there and then by who needs it. With sound capture on, which writes to memory, no thread.
+void install(melonDS::NDS& n, bool ours, int threaded, void (*after)(melonDS::SPU&));
+
+// Until the mix that was given to the thread is done.
+void finish();
+
+struct Counts {
+    uint64_t mixes = 0, given = 0;       // of them, given to the thread
+    uint64_t taken_back = 0, waits = 0;  // not begun when needed; begun and not done yet
+    uint64_t unforeseen = 0;             // reads of memory the copy had not foreseen (should be none)
+};
+extern Counts counts;
 
 }  // namespace spu
