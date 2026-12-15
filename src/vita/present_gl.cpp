@@ -206,7 +206,8 @@ bool init_gl() {
     // (Its result is no success flag: it is true only when the size asked for is beyond the display's, false at
     // 960x544. Taken for a failure, it left vitaGL's start-up logo spinning: run 17.)
     std::fprintf(stderr, "present: starting vitaGL\n");
-    vglInitWithCustomSizes(0, kW, kH, 8 * 1024 * 1024, 24 * 1024 * 1024, 1024 * 1024, 0, SCE_GXM_MULTISAMPLE_NONE);
+    // (more video memory with the 3D on the GPU: its textures, up to 8 MiB; run 25 left 72 MiB of it unused)
+    vglInitWithCustomSizes(0, kW, kH, 8 * 1024 * 1024, (g_gpu3d ? 40 : 24) * 1024 * 1024, 1024 * 1024, 0, SCE_GXM_MULTISAMPLE_NONE);
     std::fprintf(stderr, "present: vitaGL started; compiling the shaders\n");
     const GLuint vs = shader(GL_VERTEX_SHADER, kVertex);
     g_prog_rgba = program(vs, kFragmentRgba);
@@ -234,7 +235,7 @@ bool init_gl() {
         if (g_composer_ok && g_gpu3d) {
             const uint64_t t3 = now_us();
             g_r3d.set_source_dump("ux0:data/phantom-vita/gpu3d-");
-            g_r3d_ok = g_r3d.init(g_flip, g_in_place);
+            g_r3d_ok = g_r3d.init(g_flip);
             g_r3d.set_options(g_r3d_options);
             std::fputs(g_r3d.notes().c_str(), stderr);
             if (g_r3d_ok) std::fprintf(stderr, "present: 3D on the GPU ready (%.1f s)\n", (now_us() - t3) / 1e6);
@@ -450,15 +451,16 @@ std::string report() {
         const double f3 = s3.frames ? double(s3.frames) : 1.0;
         std::snprintf(buf, sizeof buf,
                       "display: the 3D drawn on the GPU (gpu3d=2): %llu frames, per frame: %.0f polygons in %.1f "
-                      "draws, submitting %.2f ms; texture VRAM uploaded %llu times\n",
+                      "draws, submitting %.2f ms; textures decoded %llu times, uploaded %llu\n",
                       static_cast<unsigned long long>(s3.frames), s3.polygons / f3, s3.draws / f3,
-                      g_r3d_us / f3 / 1000.0, static_cast<unsigned long long>(s3.vram_uploads));
+                      g_r3d_us / f3 / 1000.0, static_cast<unsigned long long>(s3.decoded),
+                      static_cast<unsigned long long>(s3.uploaded));
         r += buf;
         const double p = s3.profiled ? double(s3.profiled) : 1.0;
         std::snprintf(buf, sizeof buf,
-                      "display: one frame in 16 timed to the GPU's end (glFinish), ms: 3D upload %.2f, polygons %.2f, "
+                      "display: one frame in 16 timed to the GPU's end (glFinish), ms: 3D set-up and textures %.2f, polygons %.2f, "
                       "IDs %.2f, final %.2f; 2D composition %.2f (%llu frames)\n",
-                      s3.upload_us / p / 1000.0, s3.polygons_us / p / 1000.0, s3.ids_us / p / 1000.0,
+                      s3.textures_us / p / 1000.0, s3.polygons_us / p / 1000.0, s3.ids_us / p / 1000.0,
                       s3.final_us / p / 1000.0, g_profiled ? g_compose_gpu_us / double(g_profiled) / 1000.0 : 0.0,
                       static_cast<unsigned long long>(g_profiled));
         r += buf;

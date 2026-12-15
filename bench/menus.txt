@@ -1,0 +1,14 @@
+# The menus, for the desktop's checks: the bottom screen's menu opened, its entries touched, closed; then a walk.
+30 touch 22,182 6
+120 touch 40,150 6
+220 press B 6
+300 press START 6
+420 press B 6
+500 touch 22,182 6
+600 touch 128,150 6
+720 press B 6
+820 press X 6
+940 press B 6
+1040 touch 200,60 120
+1200 touch 60,150 120
+1350 press A 6

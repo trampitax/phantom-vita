@@ -401,6 +401,23 @@ Progress (December 2026):
   src/gpu3d/render3d_shader.hpp) before the composition. Draws are batched: consecutive opaque polygons with the
   same depth test share one, translucent ones with the same ID, depth test and depth writes.
 
+What it cost on the Vita (runs 25-27, 2026-12-15). The emulation went from 14.6 to 18.8 frames/s, but the GPU could
+not keep up: 484 of 1801 frames shown (~5 a second). One frame in 16 timed with a glFinish after each part, ms:
+
+| run | set-up | polygons | IDs | final | 2D composition | shown |
+|---|---|---|---|---|---|---|
+| 25.1 | 5.5 | 84.2 | 34.6 | 11.1 | 67.3 | 484 |
+| 26, untextured | 4.9 | 27.6 | 13.4 | 11.2 | 67.4 | 824 |
+| 27, no edge marking | 5.9 | 85.5 | 0.6 | 2.5 | 66.9 | 612 |
+
+So decoding VRAM in the fragment shader is too slow for this GPU, in the 3D and in the 2D composition alike (run
+24.2, with only the 2D on the GPU, showed 1253 of 1801: ~10 a second). The 3D since: textures decoded on the CPU
+(src/gpu3d/texture3d.cpp), again only when the texture VRAM changes (14 times in 1800 frames), and sampled as any
+other; no integers in the shaders; `discard` only for polygons whose texture needs it; W-buffering through the
+vertices' depth (1 - near / w) rather than a depth written by the fragment; the ID pass a small program of its own.
+On the desktop the picture is as close to melonDS's as before (57.8% of pixels the same in the walk, 61.2% in
+bench/menus.txt). Next, the same for the 2D composition.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).
