@@ -54,7 +54,19 @@ endif()
 
 # ---- the recompiled game, a static library (the Vita cannot dlopen it; ntr_game_load is called directly) ----
 file(GLOB PH_GEN_SHARDS CONFIGURE_DEPENDS "${PH_GENERATED_DIR}/funcs_*.c")
+option(PH_ARM9_OPT "The recompiled game rewritten by tools/arm9_opt.py: the same, faster" ON)
+if(PH_ARM9_OPT)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set(PH_OPT_DIR ${CMAKE_CURRENT_BINARY_DIR}/arm9_opt)
+  list(TRANSFORM PH_GEN_SHARDS REPLACE ".*/" "${PH_OPT_DIR}/" OUTPUT_VARIABLE PH_OPT_SHARDS)
+  add_custom_command(OUTPUT ${PH_OPT_SHARDS}
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/arm9_opt.py ${PH_GENERATED_DIR} ${PH_OPT_DIR}
+    DEPENDS ${PH_GEN_SHARDS} ${CMAKE_CURRENT_SOURCE_DIR}/tools/arm9_opt.py
+    COMMENT "Rewriting the recompiled game (a minute or two)" VERBATIM)
+  set(PH_GEN_SHARDS ${PH_OPT_SHARDS})
+endif()
 add_library(ph_game STATIC ${PH_GENERATED_DIR}/func_table.c ${PH_GEN_SHARDS})
+target_include_directories(ph_game PRIVATE src/arm9)
 target_include_directories(ph_game PRIVATE ${PH_GENERATED_DIR} ${NTR_ENGINE_DIR}/runtime/include)
 target_compile_definitions(ph_game PRIVATE NTR_GAME_MODULE=1)
 target_compile_options(ph_game PRIVATE -w -ffreestanding -fno-stack-protector ${PH_GAME_OPT})
@@ -69,10 +81,10 @@ add_custom_command(
   VERBATIM)
 
 add_executable(ph_bench
-  src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp
+  src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/arm9/calls.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp
   ${PH_SRC}/ph_game.cpp ${PH_SRC}/ph_hooks.cpp ${PH_SRC}/ph_pad_hooks.cpp ${PH_SRC}/ph_text.cpp
   ${PH_SRC}/ph_warp.cpp ${PH_SRC}/ph_temple.cpp ${PH_HD_FONT_SRC})
-target_include_directories(ph_bench PRIVATE src/bench src/arm7 src/gx src/spu src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
+target_include_directories(ph_bench PRIVATE src/bench src/arm7 src/arm9 src/gx src/spu src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
 target_compile_options(ph_bench PRIVATE -O2)
 # (melonDS's geometry and sound count on signed numbers that wrap around)
 set_source_files_properties(src/gx/gx.cpp src/spu/spu.cpp PROPERTIES COMPILE_OPTIONS -fwrapv)

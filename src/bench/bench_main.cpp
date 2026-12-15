@@ -66,6 +66,7 @@
 #include "ntr/rom.hpp"
 #include "ntr/runtime.hpp"
 #include "ph_hooks.hpp"
+#include "calls.hpp"
 #include "probes.hpp"
 #include "gx.hpp"
 #include "sleep.hpp"
@@ -151,6 +152,7 @@ struct Args {
     bool gx_fast = true;
     bool skip_waits = true;
     bool gx_trace = false;
+    bool arm9_calls = true;  // the recompiled game's computed calls by src/arm9/calls.cpp
     bool spu_fast = true;
     bool spu_trace = false;
     // The present thread's tests (present::set_gpu3d_tests): one frame in N timed on the GPU; an unchanged 3D picture
@@ -197,6 +199,7 @@ struct Args {
         else if (k == "spu_fast") spu_fast = v != 0;
         else if (k == "spu_trace") spu_trace = v != 0;
         else if (k == "gx_trace") gx_trace = v != 0;
+        else if (k == "arm9_calls") arm9_calls = v != 0;
         else if (k == "gpu_profile") gpu_profile = v;
         else if (k == "gpu3d_repeat") gpu3d_repeat = v != 0;
         else if (k == "gpu3d_check") gpu3d_check = v;
@@ -214,10 +217,10 @@ struct Args {
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
                       "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d gpu2d=%d "
                       "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d arm7_fast=%d arm7_sleep=%d gx_fast=%d skip_waits=%d spu_fast=%d "
-                      "gpu_profile=%d gpu3d_repeat=%d gpu3d_check=%d sound=%d\n",
+                      "gpu_profile=%d gpu3d_repeat=%d gpu3d_check=%d sound=%d arm9_calls=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
                       sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d, gpu2d_flip, gpu2d_in_place, gpu3d, gpu3d_options, gpu2d_fast,
-                      arm7_fast, arm7_sleep, gx_fast, skip_waits, spu_fast, gpu_profile, gpu3d_repeat, gpu3d_check, sound);
+                      arm7_fast, arm7_sleep, gx_fast, skip_waits, spu_fast, gpu_profile, gpu3d_repeat, gpu3d_check, sound, arm9_calls);
         return buf;
     }
 };
@@ -652,6 +655,7 @@ void* bench_thread(void* p) {
     BenchHost host(a, std::move(script), std::move(state));
     std::unique_ptr<ntr::Runtime> rt = ntr::Runtime::create(std::move(rom), code, host, std::move(opt));
     host.attach(rt.get());
+    if (a.arm9_calls) arm9::install(code);
     if (a.gx_fast) gx::install_bus(a.skip_waits);
     std::fprintf(stderr, "bench: %lu recompiled functions, %lu overlays; running\n",
                  (unsigned long)code.function_count, (unsigned long)code.overlay_count);

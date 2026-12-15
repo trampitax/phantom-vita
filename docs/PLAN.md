@@ -539,6 +539,29 @@ them more slowly instead of leaving holes, so the sound is slow and low in pitch
 frame times of runs 31 and 32 on the PC: one gap, at the very start, at 0.48 and 0.59 of full speed on average; at full
 speed no gap. Run 33, with the sound: 35.6 frames/s (run 32 without: 35.2), one gap, no samples dropped. `sound_dump=1` (desktop) writes the samples to a file.
 
+### The recompiled ARM9 code (2026-12-15)
+
+Run 35 (sound, and the shadow right) gave 35.3 frames/s. In the frame that draws, the ARM9's own code and the runtime are
+the largest part (30 of 68 ms in run 30). What made upstream's C slow, as compiled for the Vita: the guest's registers and
+flags live in memory, and any guest store may alias them, so they are loaded and stored again at almost every instruction;
+each compare works out four flags, which hardly ever are all used; a memory access is a page lookup, often through a call,
+and a push of ten registers makes ten; a computed call looks its target up in a hash map, a jump twice.
+
+- **tools/arm9_opt.py** rewrites the generated C when it is built (`PH_ARM9_OPT`, on by default; upstream's files stay as
+  they are). Registers and flags become locals, stored to the NtrCpu only before something that looks at it and loaded
+  again only if still needed; cycles are gathered in a local; pushes and pops look their page up once (`src/arm9/fast.h`).
+  Over the whole game (24,609 functions), flags cross a call in few places: 28 functions return theirs (floating point),
+  and there they are stored. Two places seem to look at the carry after a computed call, which no compiler's code does:
+  taken not to. Loops that may be waiting for the hardware still store every register before they read (`src/gx/bus.cpp`
+  compares them).
+- **src/arm9/calls.cpp** (`arm9_calls`): the runtime's lookup on a flat table, with the same checks of which overlay is in
+  memory.
+
+Exact, on the PC: the traces of the geometry engine and of the sound over the walk (1800 frames), the menus (1500) and the
+start (3000), and the ARM7's over 300 frames of the walk, are the same as the binary before. The PC gains little (10-20 % of
+that part, and noisy: it has large caches and renames memory); the ARM code of the functions used most is about as long
+as before, with far fewer loads and stores on the way through. What it gives on the Vita is for run 36 to say.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).
