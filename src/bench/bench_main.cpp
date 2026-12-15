@@ -67,6 +67,7 @@
 #include "ntr/runtime.hpp"
 #include "ph_hooks.hpp"
 #include "calls.hpp"
+#include "memory.hpp"
 #include "probes.hpp"
 #include "gx.hpp"
 #include "sleep.hpp"
@@ -655,6 +656,8 @@ void* bench_thread(void* p) {
     BenchHost host(a, std::move(script), std::move(state));
     std::unique_ptr<ntr::Runtime> rt = ntr::Runtime::create(std::move(rom), code, host, std::move(opt));
     host.attach(rt.get());
+    if (!arm9::memories_aligned())
+        return std::fprintf(stderr, "bench: the DS's memories were not aligned (src/arm9/memory.cpp)\n"), nullptr;
     if (a.arm9_calls) arm9::install(code);
     if (a.gx_fast) gx::install_bus(a.skip_waits);
     std::fprintf(stderr, "bench: %lu recompiled functions, %lu overlays; running\n",

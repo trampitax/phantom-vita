@@ -81,7 +81,7 @@ add_custom_command(
   VERBATIM)
 
 add_executable(ph_bench
-  src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/arm9/calls.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp
+  src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/arm9/calls.cpp src/arm9/memory.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp
   ${PH_SRC}/ph_game.cpp ${PH_SRC}/ph_hooks.cpp ${PH_SRC}/ph_pad_hooks.cpp ${PH_SRC}/ph_text.cpp
   ${PH_SRC}/ph_warp.cpp ${PH_SRC}/ph_temple.cpp ${PH_HD_FONT_SRC})
 target_include_directories(ph_bench PRIVATE src/bench src/arm7 src/arm9 src/gx src/spu src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
@@ -93,6 +93,9 @@ set_source_files_properties(src/gx/gx.cpp src/spu/spu.cpp PROPERTIES COMPILE_OPT
 target_link_libraries(ph_bench PRIVATE ph_game ntr_runtime melonds_core ntr_runtime melonds_core ntr_common)
 # Our melonDS renderer (src/gpu2d) takes the runtime's GPU::SetRenderer call.
 target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS3GPU11SetRendererEOSt10unique_ptrINS_8RendererESt14default_deleteIS2_EE")
+# The DS's memories at aligned addresses (src/arm9/memory.cpp).
+target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS3NDSC1EONS_7NDSArgsEiPv"
+  "-Wl,--wrap=_ZN7melonDS3NDSC2EONS_7NDSArgsEiPv")
 # (NDS::RunSystem takes a u64: unsigned long on 64-bit Linux, unsigned long long elsewhere.)
 if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT WIN32)
   set(PROBE_RUN_SYSTEM _ZN7melonDS3NDS9RunSystemEm)

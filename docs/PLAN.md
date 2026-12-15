@@ -593,6 +593,15 @@ on the PC, pixels clearly off from melonDS's around those polygons went from 37 
 the margin melonDS draws nothing, and we do. A wrong guess first: the 3D pictures kept or timed. Run 34 (`gpu3d_check`)
 set 395 of them beside a full draw, on the Vita: not one pixel different.
 
+**Crash right after "recompiled functions ... running"** (first run of config 36; dump: thread `ntr_fiber`, in
+`fn_main_02000950`, at an LDRD). melonDS's memories are arrays of bytes with nothing to align them; on the Vita main RAM and
+the DTCM lay 2 bytes past a multiple of 4. LDR and STR work there, LDRD, STRD, LDM and STM fault, and GCC makes those
+out of `fast.h`'s accesses (the runtime's own copy with memcpy, which is why earlier runs did not crash). x86 never faults, so the
+PC could not show it. Fix (`src/arm9/memory.cpp`): the console's pointers to its memories are moved to multiples of 64 as
+soon as it is made, within the same arrays (the last part over the DSi's, unused). Both names of the constructor (C1, C2) have
+to be wrapped: the Vita's runtime calls C1. The log says "the DS's memories at multiples of 64", and the bench does not start
+without it. The same gx, spu and arm7 traces on the PC; not yet run on the Vita.
+
 **How these were found:** config 22 (`gpu2d_dumps`, `gpu2d_dump_every`) writes frames as the Vita composed them,
 data and every pass's picture (`bench-NN-gpu2d-FFFFF.bin`); `build-desktop/bench/gpu2d_replay FILE.bin` composes
 the same data on the PC and prints, pass by pass, the pixels that differ. The Vita's output being deterministic, a
