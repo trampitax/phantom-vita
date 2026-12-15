@@ -35,6 +35,7 @@ CHECK_WORD(FrameData, bg_ext_b);
 CHECK_WORD(FrameData, obj_ext_a);
 CHECK_WORD(FrameData, obj_ext_b);
 CHECK_WORD(FrameData, out3d);
+CHECK_WORD(FrameData, gpu3d);
 CHECK_WORD(FrameLines, a);
 CHECK_WORD(FrameLines, b);
 CHECK_WORD(FrameLines, screens_on);
@@ -76,6 +77,9 @@ std::string defines(bool flip) {
     def("OFF_OBJ_EXT_A", offsetof(FrameData, obj_ext_a));
     def("OFF_OBJ_EXT_B", offsetof(FrameData, obj_ext_b));
     def("OFF_OUT3D", offsetof(FrameData, out3d));
+    def("OFF_GPU3D", offsetof(FrameData, gpu3d));
+    def("OFF_3D_XPOS", offsetof(FrameData, render3d_xpos));
+    def("OFF_3D_ABORT", offsetof(FrameData, render3d_abort));
     def("L_DISPCNT", offsetof(EngineLine, dispcnt));
     def("L_BGCNT", offsetof(EngineLine, bgcnt));
     def("L_BG_X", offsetof(EngineLine, bg_x));
@@ -184,6 +188,7 @@ GLuint program(const char* name, const std::string& body, const char* glsl_main,
     glUniform1i(glGetUniformLocation(p, "u_obj"), 1);
     glUniform1i(glGetUniformLocation(p, "u_objwin"), 2);
     for (int i = 0; i < 4; i++) glUniform1i(glGetUniformLocation(p, ("u_bg" + std::to_string(i)).c_str()), 3 + i);
+    glUniform1i(glGetUniformLocation(p, "u_3d"), 7);
     return p;
 }
 
@@ -425,7 +430,7 @@ void Composer::upload(const FrameData& d) {
 #endif
 }
 
-void Composer::compose(const FrameData& d) {
+void Composer::compose(const FrameData& d, unsigned tex3d) {
     upload(d);
     glViewport(0, 0, 256, 384);
     glDisable(GL_BLEND);
@@ -476,6 +481,8 @@ void Composer::compose(const FrameData& d) {
         glActiveTexture(GL_TEXTURE3 + i);
         glBindTexture(GL_TEXTURE_2D, bg_[i]);
     }
+    glActiveTexture(GL_TEXTURE7);
+    glBindTexture(GL_TEXTURE_2D, tex3d);
     glActiveTexture(GL_TEXTURE0);
     draw(screen_quads_);
     glDisableVertexAttribArray(2);

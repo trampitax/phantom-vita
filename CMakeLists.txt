@@ -102,8 +102,8 @@ endforeach()
 if(VITA)
   include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
   target_sources(ph_bench PRIVATE src/vita/ui_vita.cpp src/vita/present_gl.cpp src/vita/melon_sync_vita.cpp
-    src/gpu2d/compose.cpp)
-  target_include_directories(ph_bench PRIVATE src/vita)
+    src/gpu2d/compose.cpp src/gpu3d/render3d.cpp)
+  target_include_directories(ph_bench PRIVATE src/vita src/gpu3d)
   # melonDS's semaphores and mutexes on the kernel's objects (src/vita/melon_sync_vita.cpp), in place of upstream's.
   foreach(sym
       _ZN7melonDS8Platform16Semaphore_CreateEv

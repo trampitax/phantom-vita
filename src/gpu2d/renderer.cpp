@@ -23,6 +23,8 @@ int g_back = 0;           // the frame being recorded
 bool g_have_last = false;
 FrameData g_data[2];      // Mode::Frames
 bool g_record_3d = false;
+bool g_gpu_3d = false;     // Mode::Gpu: the 3D drawn on the GPU (set_gpu_3d)
+uint32_t g_tex_version = 1, g_pal_version = 1;  // set_gpu_3d: the flattened texture VRAM's contents, each change
 gpu3d::Frame g_3d_recorded;  // the frame melonDS's 3D renderer is drawing (or drew last)
 gpu3d::Frame g_3d[2];        // Mode::Frames: the one each g_data's out3d came from
 int g_data_back = 0;
@@ -254,6 +256,17 @@ public:
     }
 
     void Start3DRendering() override {
+        if (gpu_3d()) {
+            // as SoftRenderer3D::RenderFrame: the flattened texture VRAM brought up to date (it stays so until the
+            // next frame: nothing else flattens it), then the frame recorded
+            auto tex = GPU.VRAMDirty_Texture.DeriveState(GPU.VRAMMap_Texture, GPU);
+            auto pal = GPU.VRAMDirty_TexPal.DeriveState(GPU.VRAMMap_TexPal, GPU);
+            if (GPU.MakeVRAMFlat_TextureCoherent(tex)) g_tex_version++;
+            if (GPU.MakeVRAMFlat_TexPalCoherent(pal)) g_pal_version++;
+            record_3d(GPU.GPU3D, g_3d_recorded);
+            g_stats.frames_3d++;
+            return;
+        }
         soft_->Start3DRendering();  // (melonDS's renderer brings the flattened texture VRAM up to date first)
         if (g_record_3d) {
             record_3d(GPU.GPU3D, g_3d_recorded);
@@ -262,11 +275,14 @@ public:
         }
     }
     void Finish3DRendering() override {
+        if (gpu_3d()) return;  // (melonDS's 3D thread was never started on a frame: nothing to wait for)
         const auto t0 = std::chrono::steady_clock::now();
         soft_->Finish3DRendering();
         g_stats.wait_finish_us += us_since(t0);
     }
-    void Restart3DRendering() override { soft_->Restart3DRendering(); }
+    void Restart3DRendering() override {
+        if (!gpu_3d()) soft_->Restart3DRendering();
+    }
 
     // The start of VBlank (VCOUNT 192): the frame's lines are drawn; Mode::Frames and Mode::Gpu take what they were
     // drawn with.
@@ -285,7 +301,7 @@ public:
                     d->frame = g_stats.frames + 1;
                     g_sink.publish(g_sink.user);
                 }
-            } else {
+            } else if (!gpu_3d()) {
                 read_3d(nullptr);  // (the 3D renderer's lines are taken every frame: see read_3d)
             }
         }
@@ -325,8 +341,46 @@ private:
         std::memcpy(d.lines.obj_b, g_obj[1], sizeof d.lines.obj_b);
         const auto t0 = std::chrono::steady_clock::now();
         take(GPU, d);
-        read_3d(d.out3d);
+        d.gpu3d = gpu_3d() ? 1 : 0;
+        d.render3d_xpos = GPU.GPU3D.GetRenderXPos();
+        d.render3d_abort = GPU.GPU3D.AbortFrame ? 1 : 0;
+        if (gpu_3d()) take_3d(d);
+        else read_3d(d.out3d);
         g_stats.fill_us += us_since(t0);
+    }
+
+    static bool gpu_3d() { return g_gpu_3d && g_mode == Mode::Gpu; }
+
+    // set_gpu_3d: the 3D frame the frame's lines were drawn with (recorded at the last Start3DRendering, VCOUNT 215
+    // of the frame before), to the sink's frame that goes with d; its texture VRAM only if changed since that frame
+    // last had it. (fill reads the X scroll and the abort, as GetLine would.)
+    void take_3d(FrameData& d) {
+        (void)d;
+        gpu3d::Frame* f = g_sink.frame3d ? g_sink.frame3d(g_sink.user) : nullptr;
+        if (!f) return;
+        f->dispcnt = g_3d_recorded.dispcnt;
+        f->alpha_ref = g_3d_recorded.alpha_ref;
+        f->clear_attr1 = g_3d_recorded.clear_attr1;
+        f->clear_attr2 = g_3d_recorded.clear_attr2;
+        std::memcpy(f->toon, g_3d_recorded.toon, sizeof f->toon);
+        std::memcpy(f->edge, g_3d_recorded.edge, sizeof f->edge);
+        f->fog_color = g_3d_recorded.fog_color;
+        f->fog_offset = g_3d_recorded.fog_offset;
+        f->fog_shift = g_3d_recorded.fog_shift;
+        std::memcpy(f->fog_density, g_3d_recorded.fog_density, sizeof f->fog_density);
+        f->polys = g_3d_recorded.polys;
+        f->verts = g_3d_recorded.verts;
+        f->recorded = g_3d_recorded.recorded;
+        if (f->tex_version != g_tex_version || f->tex.size() != sizeof GPU.VRAMFlat_Texture) {
+            f->tex.assign(GPU.VRAMFlat_Texture, GPU.VRAMFlat_Texture + sizeof GPU.VRAMFlat_Texture);
+            f->tex_version = g_tex_version;
+            g_stats.tex_copies++;
+        }
+        if (f->pal_version != g_pal_version || f->texpal.size() != sizeof GPU.VRAMFlat_TexPal) {
+            f->texpal.assign(GPU.VRAMFlat_TexPal, GPU.VRAMFlat_TexPal + sizeof GPU.VRAMFlat_TexPal);
+            f->pal_version = g_pal_version;
+            g_stats.tex_copies++;
+        }
     }
 
     // The 3D picture the frame's lines were drawn with, whole. By VBlank melonDS has finished it
@@ -395,6 +449,7 @@ Stats stats() { return g_stats; }
 const FrameLines* last_frame() { return g_have_last ? &g_frames[g_back ^ 1] : nullptr; }
 const FrameData* last_data() { return g_have_data ? &g_data[g_data_back ^ 1] : nullptr; }
 void set_record_3d(bool on) { g_record_3d = on; }
+void set_gpu_3d(bool on) { g_gpu_3d = on; }
 const gpu3d::Frame* last_3d() {
     return g_have_data && g_record_3d && g_3d[g_data_back ^ 1].recorded ? &g_3d[g_data_back ^ 1] : nullptr;
 }

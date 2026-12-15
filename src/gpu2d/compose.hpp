@@ -33,8 +33,9 @@ public:
     const std::string& notes() const { return notes_; }  // how long each program took to build, as log lines
 
     // Composes a frame into texture(). On the Vita the frame's data is written into a texture in place: the GPU must
-    // be done with the last composition (glFinish). Leaves the default framebuffer bound.
-    void compose(const FrameData& d);
+    // be done with the last composition (glFinish). Leaves the default framebuffer bound. tex3d: with d.gpu3d, the
+    // 3D layer (gpu3d::Renderer::texture()), else d.out3d.
+    void compose(const FrameData& d, unsigned tex3d = 0);
     unsigned texture() const { return color_; }
     // The desktop: the composed pixels, as melonDS's (0xAARRGGBB), 256 per line, 384 lines.
     void read(std::vector<uint32_t>& out);

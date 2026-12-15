@@ -24,6 +24,11 @@ struct FrameData {
     uint8_t obj_ext_a[8 * 1024];  // OBJ extended palettes
     uint8_t obj_ext_b[8 * 1024];
     uint32_t out3d[192 * 256];
+    // GPU step 3: the 3D layer drawn on the GPU (gpu3d::Renderer) instead of out3d, read with melonDS's 3D X scroll
+    // (GPU3D::RenderXPos) and, when the frame was aborted (GPU3D::AbortFrame), not at all (GetLine's zeros)
+    uint32_t gpu3d;
+    uint32_t render3d_xpos;
+    uint32_t render3d_abort;
     uint64_t frame;              // which frame (Stats::frames when it ended)
 };
 

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <vector>
 
 #include "compose.hpp"
@@ -28,7 +29,8 @@ struct Gpu2dCheck::Impl {
     uint64_t unsupported_frames = 0;           // frames compared with anything not composed yet
 
     // GPU step 3: the 3D layer drawn on the GPU (gpu3d::Renderer) against melonDS's (FrameData::out3d)
-    bool r3d_tried = false, r3d_ready = false;
+    bool r3d_tried = false, r3d_ready = false, with_3d = false;
+    std::unique_ptr<gpu2d::FrameData> copy;  // with_3d: the frame's data, told to take the 3D from the GPU's
     gpu3d::Renderer r3d;
     std::vector<uint32_t> ours3d;
     uint64_t f3d = 0, f3d_exact = 0, px_exact = 0, px_close = 0, px_coverage = 0, px_off = 0;
@@ -121,7 +123,8 @@ struct Gpu2dCheck::Impl {
     }
 };
 
-Gpu2dCheck::Gpu2dCheck(std::filesystem::path dump_prefix, int dumps, int dump_every) : impl_(new Impl) {
+Gpu2dCheck::Gpu2dCheck(std::filesystem::path dump_prefix, int dumps, int dump_every, bool with_3d) : impl_(new Impl) {
+    impl_->with_3d = with_3d;
     impl_->prefix = std::move(dump_prefix);
     impl_->dumps_left = dumps;
     impl_->dump_every = dump_every;
@@ -147,11 +150,9 @@ void Gpu2dCheck::frame(const uint32_t* top, const uint32_t* bottom) {
         m.skipped++;
         return;
     }
-    m.composer.compose(*d);
-    m.composer.read(m.ours);
-    m.compared++;
-
-    if (const gpu3d::Frame* f3 = gpu2d::last_3d()) {
+    const gpu3d::Frame* f3 = gpu2d::last_3d();
+    bool drawn3d = false;
+    if (f3) {
         if (!m.r3d_tried) {
             m.r3d_tried = true;
             m.r3d_ready = m.r3d.init();
@@ -161,6 +162,7 @@ void Gpu2dCheck::frame(const uint32_t* top, const uint32_t* bottom) {
             m.count_use(*f3);
             m.r3d.draw(*f3);
             m.r3d.read(m.ours3d);
+            drawn3d = true;
             m.f3d++;
             uint64_t bad = 0;
             for (int i = 0; i < 256 * 192; i++) {
@@ -179,6 +181,17 @@ void Gpu2dCheck::frame(const uint32_t* top, const uint32_t* bottom) {
             }
         }
     }
+
+    if (m.with_3d && drawn3d) {
+        if (!m.copy) m.copy = std::make_unique<gpu2d::FrameData>();
+        *m.copy = *d;
+        m.copy->gpu3d = 1;
+        m.composer.compose(*m.copy, m.r3d.texture());
+    } else {
+        m.composer.compose(*d);
+    }
+    m.composer.read(m.ours);
+    m.compared++;
 
     const gpu2d::Composer::Unsupported u = gpu2d::Composer::unsupported(*d);
     m.unsupported.display_mode += u.display_mode;

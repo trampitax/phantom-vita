@@ -60,6 +60,12 @@ uint BG32(uint bg, uint x, uint rw) {
     uvec4 b = uvec4(c * 255.0 + 0.5);
     return b.r | (b.g << 8) | (b.b << 16) | (b.a << 24);
 }
+
+uniform sampler2D u_3d;  // GPU step 3: the 3D layer (256x192, melonDS's colour buffer's format as RGBA bytes)
+uint TEX3D(uint x, uint ln) {
+    uvec4 b = uvec4(texelFetch(u_3d, ivec2(int(x), int(ln)), 0) * 255.0 + 0.5);
+    return b.r | (b.g << 8) | (b.b << 16) | (b.a << 24);
+}
 )";
 
 // psp2 Cg: an RGBA8 texture read through a usampler2D as tex2D<unsigned int> gives the texel's four bytes as one
@@ -100,6 +106,11 @@ uint BG32(uint bg, uint x, uint rw) {
     if (bg == 1u) return tex2D<unsigned int>(u_bg1, uv);
     if (bg == 2u) return tex2D<unsigned int>(u_bg2, uv);
     return tex2D<unsigned int>(u_bg3, uv);
+}
+
+uniform usampler2D u_3d : TEXUNIT7;
+uint TEX3D(uint x, uint ln) {
+    return tex2D<unsigned int>(u_3d, float2((float(x) + 0.5) / 256.0, (float(FLIP_Y != 0 ? 191u - ln : ln) + 0.5) / 192.0));
 }
 )";
 
@@ -608,12 +619,30 @@ void put(uint val, uint ord) {
     }
 }
 
+// The 3D layer's pixel, as SoftRenderer3D::GetLine hands it over: from the FrameData, or (GPU step 3) from the
+// picture drawn on the GPU, with the 3D X scroll applied here (0-255 moves the line left, 256-511 right).
+uint out3d(uint x, uint ln) {
+    if (rd32(OFF_GPU3D) == 0u) return rd32(OFF_OUT3D + (ln * 256u + x) * 4u);
+    if (rd32(OFF_3D_ABORT) != 0u) return 0u;
+    uint xpos = rd32(OFF_3D_XPOS) & 0x1FFu;
+    uint sx = x;
+    if ((xpos & 0x100u) != 0u) {
+        uint gap = 512u - xpos;
+        if (x < gap) return 0u;
+        sx = x - gap;
+    } else {
+        sx = x + xpos;
+        if (sx > 255u) return 0u;
+    }
+    return TEX3D(sx, ln);
+}
+
 void draw_bg(uint bg, uint x, uint ln, uint wmask) {
     uint kind = bg_kind(bg, g_dispcnt & 7u);
     uint ord = (bgcnt(bg) & 3u) * 5u + 1u + bg;
     if (kind == 5u) {
         // DrawBG_3D
-        uint c = rd32(OFF_OUT3D + (ln * 256u + x) * 4u);
+        uint c = out3d(x, ln);
         if ((c >> 24) != 0u && (wmask & 1u) != 0u) put(c | 0x40000000u, ord);
         return;
     }

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "compose.hpp"
+#include "render3d.hpp"
 #include "renderer.hpp"
 
 namespace present {
@@ -37,6 +38,12 @@ bool g_compose = false, g_flip = false;
 gpu2d::FrameData* g_data[3] = {};
 gpu2d::Composer g_composer;
 bool g_composer_ok = false;
+// GPU step 3 (set_compose's gpu3d): each slot's 3D frame, drawn by the present thread before the composition
+bool g_gpu3d = false;
+gpu3d::Frame g_frames3d[3];
+gpu3d::Renderer g_r3d;
+bool g_r3d_ok = false;
+uint64_t g_r3d_us = 0;
 int g_top_engine = 0;  // which engine's lines go on the top screen (POWCNT1's swap bit, as line 0 had it)
 uint64_t g_compose_us = 0;
 int g_dumps_left = 0, g_dump_every = 300;
@@ -191,7 +198,9 @@ void shark_log(const char* msg, shark_log_level level, int line) {
 bool init_gl() {
     // Memory: the game's heap is newlib's (already reserved); vitaGL gets its own pools, kept small. Its circular
     // pool (per-frame vertex and uniform data; 32 MiB by default) needs little here.
-    vglSetCircularPoolSize(2 * 1024 * 1024);
+    // (With the 3D on the GPU, its vertices too: each draw's are copied there, ~50 bytes a vertex, three a triangle,
+    // the opaque polygons twice over.)
+    vglSetCircularPoolSize((g_gpu3d ? 8 : 2) * 1024 * 1024);
     // (Its result is no success flag: it is true only when the size asked for is beyond the display's, false at
     // 960x544. Taken for a failure, it left vitaGL's start-up logo spinning: run 17.)
     std::fprintf(stderr, "present: starting vitaGL\n");
@@ -220,6 +229,16 @@ bool init_gl() {
         g_composer_ok = g_composer.init(g_flip, g_in_place);
         std::fprintf(stderr, "present: the frame's data written %s\n", g_in_place ? "in place" : "by glTexSubImage2D");
         std::fputs(g_composer.notes().c_str(), stderr);
+        if (g_composer_ok && g_gpu3d) {
+            const uint64_t t3 = now_us();
+            g_r3d.set_source_dump("ux0:data/phantom-vita/gpu3d-");
+            g_r3d_ok = g_r3d.init(g_flip, g_in_place);
+            std::fputs(g_r3d.notes().c_str(), stderr);
+            if (g_r3d_ok) std::fprintf(stderr, "present: 3D on the GPU ready (%.1f s)\n", (now_us() - t3) / 1e6);
+            else std::fprintf(stderr, "present: 3D on the GPU failed: %s\n", g_r3d.error().c_str());
+            // (without it the composition cannot show the 3D: the sink then hands out no frames)
+            g_composer_ok = g_r3d_ok;
+        }
         if (g_composer_ok)
             std::fprintf(stderr, "present: 2D composition ready (%.1f s; free: ram %u KiB, cdram %u KiB)\n",
                          (now_us() - tc) / 1e6, unsigned(vglMemFree(VGL_MEM_RAM) / 1024),
@@ -264,7 +283,14 @@ int thread_main(SceSize, void*) {
             g_read = g_middle.exchange(g_read) & 3;
             const gpu2d::FrameData& d = *g_data[g_read];
             if (g_composer_ok) {
-                g_composer.compose(d);
+                unsigned tex3d = 0;
+                if (g_gpu3d && d.gpu3d) {
+                    const uint64_t t3 = now_us();
+                    g_r3d.draw(g_frames3d[g_read]);
+                    tex3d = g_r3d.texture();
+                    g_r3d_us += now_us() - t3;
+                }
+                g_composer.compose(d, tex3d);
                 if (g_dumps_left > 0 && g_dump_every > 0 && d.frame % uint64_t(g_dump_every) == 0) {
                     g_dumps_left--;
                     dump_frame(d);
@@ -327,6 +353,7 @@ int thread_main(SceSize, void*) {
 
 // The renderer's sink (gpu2d::set_sink), on the emulation thread: the slot it writes, then handed over as frame() does.
 gpu2d::FrameData* sink_acquire(void*) { return g_up && g_composer_ok ? g_data[g_write] : nullptr; }
+gpu3d::Frame* sink_frame3d(void*) { return &g_frames3d[g_write]; }
 void sink_publish(void*) {
     const int old = g_middle.exchange(g_write | kFresh);
     if (old & kFresh) g_dropped++;
@@ -337,8 +364,9 @@ void sink_publish(void*) {
 
 }  // namespace
 
-void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool in_place) {
+void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool in_place, bool gpu3d) {
     g_in_place = in_place;
+    g_gpu3d = gpu3d;
     g_compose = true;
     g_flip = flip;
     g_dumps_left = dumps;
@@ -348,7 +376,9 @@ void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool 
     gpu2d::Sink sink;
     sink.acquire = &sink_acquire;
     sink.publish = &sink_publish;
+    if (gpu3d) sink.frame3d = &sink_frame3d;
     gpu2d::set_sink(sink);
+    gpu2d::set_gpu_3d(gpu3d);
 }
 
 bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty) {
@@ -400,6 +430,16 @@ std::string report() {
                       "display: the 2D composed on the GPU (gpu2d); per frame composed, ms: submitting %.2f "
                       "(the frame's data written in, the passes queued; the GPU's own time shows in the next wait)\n",
                       g_presents ? g_compose_us / double(g_presents) / 1000.0 : 0.0);
+        r += buf;
+    }
+    if (g_gpu3d && g_r3d_ok) {
+        const gpu3d::Renderer::Stats& s3 = g_r3d.stats();
+        const double f3 = s3.frames ? double(s3.frames) : 1.0;
+        std::snprintf(buf, sizeof buf,
+                      "display: the 3D drawn on the GPU (gpu3d=2): %llu frames, per frame: %.0f polygons in %.1f "
+                      "draws, submitting %.2f ms; texture VRAM uploaded %llu times\n",
+                      static_cast<unsigned long long>(s3.frames), s3.polygons / f3, s3.draws / f3,
+                      g_r3d_us / f3 / 1000.0, static_cast<unsigned long long>(s3.vram_uploads));
         r += buf;
     }
     return r;

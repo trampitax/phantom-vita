@@ -37,6 +37,8 @@ struct Frame {
     std::vector<Vertex> verts;
     // the texture and texture palette VRAM, flattened (melonDS's VRAMFlat_Texture, VRAMFlat_TexPal)
     std::vector<uint8_t> tex, texpal;
+    // which contents they hold: a renderer that holds these already need not take them again (0: not known)
+    uint32_t tex_version = 0, pal_version = 0;
     uint64_t recorded = 0;  // how many frames were recorded before this one (0: none yet)
 };
 

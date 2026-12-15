@@ -382,7 +382,24 @@ As step 2 did, without changing upstream:
    arrays, `row`/`line`), compiled at start with the others; the 3D picture into a target the merge reads.
 
 Open: how far polygon counts reach on the Vita's GPU (DSVita manages), shadow polygons (polygon ID tests), and the
-game's display capture of the 3D (if Phantom Hourglass uses it, as the touch screen's effects might).
+game's display capture of the 3D (if Phantom Hourglass uses it, as the touch screen's effects might: the fps probe
+saw none).
+
+Progress (December 2026):
+- The desktop (gpu2d=2 gpu3d=1, walk 300 frames): 57.6% of the 3D layer's pixels the same as melonDS's, 14.8% off
+  by 1-2, 27.6% off by more; to the eye the same picture (the differences are texels: melonDS's Interpolator
+  approximates perspective with 9- and 8-bit factors). Drawn: textures (7 formats), Z/W depth, alpha test,
+  translucency with the polygon ID rule, toon/highlight, edge marking with anti-aliasing's half blend of the edge.
+  Not yet: fog, shadows, lines, anti-aliasing of polygon edges, the clear bitmap (none used in the bench's scenes
+  and menus but anti-aliasing, on in every frame).
+- gpu2d=2 gpu3d=2: the composition takes its 3D layer from the GPU's picture (with the X scroll): the composed
+  frames look the same as melonDS's.
+- The Vita (gpu2d=3 gpu3d=2, bench/cfg/25-gpu3d.cfg): `Renderer3D` is not a class of its own: our renderer skips
+  melonDS's software 3D (Start3DRendering records and flattens the texture VRAM itself; Finish and Restart do
+  nothing), and the frame goes to the sink with the FrameData (the texture VRAM copied only when changed since that
+  slot had it). The present thread draws it (gpu3d::Renderer, shaders in the shared GLSL/Cg source:
+  src/gpu3d/render3d_shader.hpp) before the composition. Draws are batched: consecutive opaque polygons with the
+  same depth test share one, translucent ones with the same ID, depth test and depth writes.
 
 ## Faults seen on the Vita, and what ended them
 

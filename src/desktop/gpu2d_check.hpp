@@ -12,7 +12,8 @@ class Gpu2dCheck {
 public:
     // dump_prefix: where the pictures go (<prefix>-NNNNN.ppm); dumps: how many frames that differ to keep;
     // dump_every: also every Nth frame compared (0: none), to see which scenes a run went through.
-    Gpu2dCheck(std::filesystem::path dump_prefix, int dumps, int dump_every);
+    // with_3d (GPU step 3, gpu3d=2): the composition takes its 3D layer from the 3D drawn on the GPU, not melonDS's.
+    Gpu2dCheck(std::filesystem::path dump_prefix, int dumps, int dump_every, bool with_3d = false);
     ~Gpu2dCheck();
 
     // One frame, with melonDS's screens (as the runtime hands them to the host): composes the frame's data, if

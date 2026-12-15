@@ -27,9 +27,12 @@ void set_mode(Mode mode);
 
 // Mode::Gpu: where each frame's data goes, at the start of VBlank on the emulation's thread. acquire gives a FrameData
 // to fill (or null: the frame is skipped); publish hands it over once filled.
+// With set_gpu_3d, frame3d gives the 3D frame that goes with the FrameData acquire last gave (it keeps the texture
+// VRAM it last had: only what changed since is copied in).
 struct Sink {
     FrameData* (*acquire)(void* user) = nullptr;
     void (*publish)(void* user) = nullptr;
+    gpu3d::Frame* (*frame3d)(void* user) = nullptr;
     void* user = nullptr;
 };
 void set_sink(const Sink& sink);
@@ -44,6 +47,8 @@ struct Stats {
     // Taking the frame's data at VBlank (VRAM, palettes, OAM, the 3D; µs in all), and how many VRAM regions it
     // copied (of 8 a frame: only those changed since that FrameData last had them).
     uint64_t fill_us = 0, region_copies = 0;
+    // set_gpu_3d: 3D frames recorded, and texture VRAM regions (texture, palettes) copied to the sink's frames
+    uint64_t frames_3d = 0, tex_copies = 0;
 };
 Stats stats();
 
@@ -57,5 +62,10 @@ const FrameData* last_data();
 // the one last_data's out3d was drawn from (valid until the next frame ends), or null.
 void set_record_3d(bool on);
 const gpu3d::Frame* last_3d();
+
+// GPU step 3, Mode::Gpu: the 3D drawn on the GPU (set before the runtime is created). melonDS's software 3D draws
+// nothing: each frame handed to the 3D renderer is recorded, and goes to the sink with the FrameData its lines are
+// shown in (FrameData::gpu3d set, out3d left as it was), for the sink to draw (gpu3d::Renderer).
+void set_gpu_3d(bool on);
 
 }  // namespace gpu2d
