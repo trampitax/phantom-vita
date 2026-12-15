@@ -33,6 +33,28 @@ struct Gpu2dCheck::Impl {
     std::vector<uint32_t> ours3d;
     uint64_t f3d = 0, f3d_exact = 0, px_exact = 0, px_close = 0, px_coverage = 0, px_off = 0;
     int dumps3d_left = 4;
+    // what the frames use that the GPU 3D does not draw yet (frames with any)
+    uint64_t use_fog = 0, use_edge = 0, use_aa = 0, use_shadow = 0, use_line = 0, use_wire = 0, use_bitmap = 0,
+             use_polyid = 0;
+    void count_use(const gpu3d::Frame& f) {
+        bool shadow = false, line = false, wire = false, polyid = false;
+        uint32_t first_id = 0xFFFFFFFF;
+        for (const gpu3d::Polygon& p : f.polys) {
+            shadow |= ((p.attr >> 4) & 3) == 3;
+            line |= p.line;
+            wire |= ((p.attr >> 16) & 0x1F) == 0;
+            const uint32_t id = (p.attr >> 24) & 0x3F;
+            if (((p.attr >> 16) & 0x1F) < 31) {  // translucent with the same id: melonDS skips the second
+                if (first_id == 0xFFFFFFFF) first_id = id;
+                else polyid |= id == first_id;
+            }
+        }
+        use_fog += (f.dispcnt & (1 << 7)) != 0;
+        use_edge += (f.dispcnt & (1 << 5)) != 0;
+        use_aa += (f.dispcnt & (1 << 4)) != 0;
+        use_bitmap += (f.dispcnt & (1 << 14)) != 0;
+        use_shadow += shadow, use_line += line, use_wire += wire, use_polyid += polyid;
+    }
 
     // melonDS's 3D, ours, and where they differ (red: one drew and the other not; yellow: colour off by more than 2
     // in a channel or alpha different; blue: off by 1-2), each widened from 6 bits.
@@ -136,6 +158,7 @@ void Gpu2dCheck::frame(const uint32_t* top, const uint32_t* bottom) {
             if (!m.r3d_ready) std::fprintf(stderr, "gpu3d check: %s\n", m.r3d.error().c_str());
         }
         if (m.r3d_ready) {
+            m.count_use(*f3);
             m.r3d.draw(*f3);
             m.r3d.read(m.ours3d);
             m.f3d++;
@@ -234,6 +257,15 @@ std::string Gpu2dCheck::report() const {
                       (unsigned long long)m.f3d, (unsigned long long)m.f3d_exact, 100.0 * double(m.px_exact) / p3,
                       100.0 * double(m.px_close) / p3, 100.0 * double(m.px_off) / p3,
                       100.0 * double(m.px_coverage) / p3);
+        r += buf;
+        std::snprintf(buf, sizeof buf,
+                      "  frames using what is not drawn yet: fog %llu, edge marking %llu, anti-aliasing %llu, clear "
+                      "bitmap %llu, shadow polygons %llu, lines %llu, wireframe %llu, translucent polygons sharing an "
+                      "id %llu\n",
+                      (unsigned long long)m.use_fog, (unsigned long long)m.use_edge, (unsigned long long)m.use_aa,
+                      (unsigned long long)m.use_bitmap, (unsigned long long)m.use_shadow,
+                      (unsigned long long)m.use_line, (unsigned long long)m.use_wire,
+                      (unsigned long long)m.use_polyid);
         r += buf;
     }
     return r;
