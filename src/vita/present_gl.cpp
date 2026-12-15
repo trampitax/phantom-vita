@@ -49,7 +49,7 @@ uint64_t g_profiled = 0, g_compose_gpu_us = 0;  // one frame in 16 timed with th
 int g_top_engine = 0;  // which engine's lines go on the top screen (POWCNT1's swap bit, as line 0 had it)
 uint64_t g_compose_us = 0;
 int g_dumps_left = 0, g_dump_every = 300;
-bool g_in_place = true;
+bool g_in_place = true, g_fast = true;
 std::string g_dump_prefix;
 std::vector<uint8_t> g_dump_targets;
 
@@ -206,8 +206,8 @@ bool init_gl() {
     // (Its result is no success flag: it is true only when the size asked for is beyond the display's, false at
     // 960x544. Taken for a failure, it left vitaGL's start-up logo spinning: run 17.)
     std::fprintf(stderr, "present: starting vitaGL\n");
-    // (more video memory with the 3D on the GPU: its textures, up to 8 MiB; run 25 left 72 MiB of it unused)
-    vglInitWithCustomSizes(0, kW, kH, 8 * 1024 * 1024, (g_gpu3d ? 40 : 24) * 1024 * 1024, 1024 * 1024, 0, SCE_GXM_MULTISAMPLE_NONE);
+    // (more video memory with the 3D on the GPU: its textures, up to 8 MiB, and the BGs' pictures, up to 12; run 25 left 72 MiB of it unused)
+    vglInitWithCustomSizes(0, kW, kH, 8 * 1024 * 1024, (g_gpu3d ? 56 : 24) * 1024 * 1024, 1024 * 1024, 0, SCE_GXM_MULTISAMPLE_NONE);
     std::fprintf(stderr, "present: vitaGL started; compiling the shaders\n");
     const GLuint vs = shader(GL_VERTEX_SHADER, kVertex);
     g_prog_rgba = program(vs, kFragmentRgba);
@@ -229,7 +229,8 @@ bool init_gl() {
         shark_install_log_cb(&shark_log);
         g_composer.set_source_dump("ux0:data/phantom-vita/gpu2d-");
         const uint64_t tc = now_us();
-        g_composer_ok = g_composer.init(g_flip, g_in_place);
+        g_composer_ok = g_composer.init(g_flip, g_in_place, g_fast && g_dumps_left == 0);
+        // (a dump holds the first way's pictures: composed so, then)
         std::fprintf(stderr, "present: the frame's data written %s\n", g_in_place ? "in place" : "by glTexSubImage2D");
         std::fputs(g_composer.notes().c_str(), stderr);
         if (g_composer_ok && g_gpu3d) {
@@ -377,7 +378,8 @@ void sink_publish(void*) {
 }  // namespace
 
 void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool in_place, bool gpu3d,
-                 unsigned gpu3d_options) {
+                 unsigned gpu3d_options, bool fast) {
+    g_fast = fast;
     g_in_place = in_place;
     g_gpu3d = gpu3d;
     g_r3d_options = gpu3d_options;
@@ -444,6 +446,18 @@ std::string report() {
                       "display: the 2D composed on the GPU (gpu2d); per frame composed, ms: submitting %.2f "
                       "(the frame's data written in, the passes queued; the GPU's own time shows in the next wait)\n",
                       g_presents ? g_compose_us / double(g_presents) / 1000.0 : 0.0);
+        r += buf;
+    }
+    if (g_compose) {
+        const gpu2d::FastComposer::Stats& fs = g_composer.fast_stats();
+        const double ff = fs.frames ? double(fs.frames) : 1.0;
+        std::snprintf(buf, sizeof buf,
+                      "display: %llu frames composed the fast way, %llu the first; per fast frame: the CPU's layers "
+                      "%.2f ms, %.0f rectangles; BGs drawn %llu times, sprites %llu\n",
+                      static_cast<unsigned long long>(fs.frames),
+                      static_cast<unsigned long long>(g_composer.slow_frames()), fs.layers_us / ff / 1000.0,
+                      fs.rectangles / ff, static_cast<unsigned long long>(fs.bgs_drawn),
+                      static_cast<unsigned long long>(fs.sprites_drawn));
         r += buf;
     }
     if (g_gpu3d && g_r3d_ok) {

@@ -421,6 +421,22 @@ Run 25.2: black screens. The console's compiler gave "fatal internal error" on t
 (the other ten programs compiled, ~0.3 s each), and one program failing left no picture at all. Written without
 branches since; and if it fails again, edge marking without the blend, or none (the log says which).
 
+Run 25.3, with the new 3D: the picture right; 3D set-up and textures 2.0 ms, polygons 2.5, IDs 1.7, final 3.4 (~135
+before); 1192 of 1801 frames shown (12.4 a second), 18.7 emulated. The 2D composition, 63.5 ms, is what is left.
+
+### The 2D composition made for the Vita's GPU
+
+src/gpu2d/fast.{hpp,cpp} and layers.{hpp,cpp}, in place of the first way (compose.cpp's shaders) wherever a frame
+allows. The CPU (the present thread) draws each BG whole into a texture, again only when its VRAM or a colour it uses
+changes (FrameData::version), and each engine's sprites into a picture of the screen when OAM or theirs change. The
+GPU places the BGs on their layers (a rectangle for lines scrolled alike, one a line for affine BGs), and merges them
+in rectangles of one state (priorities, windows, effects, brightness: uniforms worked out on the CPU), without
+integers. Left to the first way, whole frames at a time: the OBJ window, BG mosaic, the VRAM and FIFO display modes.
+
+On the desktop (gpu2d=2): every pixel the same as melonDS's over the walk (300 frames), bench/menus.txt (1500) and the
+game's start without a state (3000); no frame needed the first way; BGs drawn 3 times in the walk, 437 in the start.
+If the console's compiler refuses its shaders, the first way is used (the log says so). gpu2d_fast=0 asks for it.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

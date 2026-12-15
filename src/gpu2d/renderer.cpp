@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <memory>
 #include <thread>
+#include <vector>
 
 #include "GPU.h"
 #include "GPU3D_Soft.h"
@@ -39,7 +40,6 @@ bool g_data_ready = false; // g_data[g_data_back] holds the frame being finished
 // The flattened VRAM regions a FrameData holds, each copied into it only when it changed since that FrameData last
 // had it: the sink hands out a few FrameData in turn (present_gl.cpp: three), so each remembers the version of each
 // region it holds. (Copying all of them every frame, 1.1 MiB, cost the emulation thread a few ms.)
-enum Region { kBgA, kBgB, kObjA, kObjB, kBgExtA, kBgExtB, kObjExtA, kObjExtB, kRegions };
 uint32_t g_region_version[kRegions] = {1, 1, 1, 1, 1, 1, 1, 1};
 struct Held {
     const FrameData* d = nullptr;
@@ -94,10 +94,18 @@ void take(melonDS::GPU& gpu, FrameData& d) {
         {d.obj_ext_b, gpu.VRAMFlat_BOBJExtPal, sizeof d.obj_ext_b},
     };
     // (only ours reads the dirty state in Mode::Gpu; with melonDS's software 2D drawing too, it takes it first)
+    // (then a region counts as changed when its contents are not those last seen: FrameData::version's promise)
     const bool always = g_mode != Mode::Gpu;
+    static std::vector<uint8_t> seen[kRegions];
     Held& h = held(d);
     for (int r = 0; r < kRegions; r++) {
-        if (changed[r] || always) g_region_version[r]++;
+        if (always) {
+            const auto* src = static_cast<const uint8_t*>(copies[r].src);
+            changed[r] = seen[r].size() != copies[r].size || std::memcmp(seen[r].data(), src, copies[r].size) != 0;
+            if (changed[r]) seen[r].assign(src, src + copies[r].size);
+        }
+        if (changed[r]) g_region_version[r]++;
+        d.version[r] = g_region_version[r];
         if (h.version[r] == g_region_version[r]) continue;
         std::memcpy(copies[r].dst, copies[r].src, copies[r].size);
         h.version[r] = g_region_version[r];

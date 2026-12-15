@@ -11,6 +11,9 @@
 
 namespace gpu2d {
 
+// The flattened VRAM regions.
+enum Region { kBgA, kBgB, kObjA, kObjB, kBgExtA, kBgExtB, kObjExtA, kObjExtB, kRegions };
+
 struct FrameData {
     FrameLines lines;
     uint8_t palette[2048];       // standard palettes: BG A, OBJ A, BG B, OBJ B (512 bytes each)
@@ -29,6 +32,7 @@ struct FrameData {
     uint32_t gpu3d;
     uint32_t render3d_xpos;
     uint32_t render3d_abort;
+    uint32_t version[kRegions];  // of each region: the same number, the same contents (what was made from them holds)
     uint64_t frame;              // which frame (Stats::frames when it ended)
 };
 

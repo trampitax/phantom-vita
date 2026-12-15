@@ -17,6 +17,18 @@
 
 namespace gpu2d {
 
+// What a line's BG mode makes each BG (as the shaders' bg_kind): 0 nothing, 1 text, 2 affine, 3 extended, 4 large,
+// 5 the 3D.
+int bg_kind(int e, int bg, uint32_t dispcnt) {
+    const uint32_t mode = dispcnt & 7;
+    if (bg == 3) return mode == 0 ? 1 : mode <= 2 ? 2 : mode <= 5 ? 3 : 0;
+    if (bg == 2) return (mode == 0 || mode == 1 || mode == 3) ? 1 : (mode == 2 || mode == 4) ? 2 : mode == 5 ? 3
+                        : mode == 6 ? 4 : 0;
+    if (bg == 1) return mode == 6 ? 0 : 1;
+    if (e == 0 && (dispcnt & 8)) return 5;
+    return mode == 6 ? 0 : 1;
+}
+
 namespace {
 
 constexpr int kRowTexels = 512, kRowBytes = kRowTexels * 4;  // the block of bytes, as a texture
@@ -277,18 +289,6 @@ void sprite_quads(const FrameData& d, std::vector<Composer::Vertex>& normal, std
     }
 }
 
-// What a line's BG mode makes each BG (as the shaders' bg_kind): 0 nothing, 1 text, 2 affine, 3 extended, 4 large,
-// 5 the 3D.
-int bg_kind(int e, int bg, uint32_t dispcnt) {
-    const uint32_t mode = dispcnt & 7;
-    if (bg == 3) return mode == 0 ? 1 : mode <= 2 ? 2 : mode <= 5 ? 3 : 0;
-    if (bg == 2) return (mode == 0 || mode == 1 || mode == 3) ? 1 : (mode == 2 || mode == 4) ? 2 : mode == 5 ? 3
-                        : mode == 6 ? 4 : 0;
-    if (bg == 1) return mode == 6 ? 0 : 1;
-    if (e == 0 && (dispcnt & 8)) return 5;
-    return mode == 6 ? 0 : 1;
-}
-
 // The BG passes' rectangles: for each BG, its runs of lines drawn with the same program (text; affine; extended and
 // large), where the line shows the BG at all.
 void bg_quads(const FrameData& d, std::vector<Composer::Vertex> (&out)[3][4]) {
@@ -327,7 +327,15 @@ void draw(const std::vector<Composer::Vertex>& v) {
 
 }  // namespace
 
-bool Composer::init(bool flip, bool in_place) {
+bool Composer::init(bool flip, bool in_place, bool fast) {
+    if (fast) {
+        std::string why;
+        if (!fast_.init(flip, dump_prefix_, why, notes_)) {
+            fast_.shutdown();
+            notes_ += "gpu2d: the fast composition is not to be had (" + why + "): the first way\n";
+            while (glGetError() != GL_NO_ERROR) {}
+        }
+    }
     const std::string line = kLineCommon;
     program_ = program("merge", line + kMergeBody, kGlslComposeMain, kCgComposeMain, flip, dump_prefix_, error_,
                        notes_);
@@ -391,6 +399,7 @@ bool Composer::init(bool flip, bool in_place) {
 }
 
 void Composer::shutdown() {
+    if (fast_.ready()) fast_.shutdown();
     const GLuint fbos[] = {fbo_, obj_fbo_, objwin_fbo_};
     glDeleteFramebuffers(3, fbos);
     glDeleteFramebuffers(4, bg_fbo_);
@@ -431,6 +440,11 @@ void Composer::upload(const FrameData& d) {
 }
 
 void Composer::compose(const FrameData& d, unsigned tex3d) {
+    if (fast_.ready() && FastComposer::supports(d)) {
+        fast_.compose(d, tex3d, fbo_);
+        return;
+    }
+    slow_frames_++;
     upload(d);
     glViewport(0, 0, 256, 384);
     glDisable(GL_BLEND);

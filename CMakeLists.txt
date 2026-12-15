@@ -102,7 +102,7 @@ endforeach()
 if(VITA)
   include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
   target_sources(ph_bench PRIVATE src/vita/ui_vita.cpp src/vita/present_gl.cpp src/vita/melon_sync_vita.cpp
-    src/gpu2d/compose.cpp src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp)
+    src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp)
   target_include_directories(ph_bench PRIVATE src/vita src/gpu3d)
   # melonDS's semaphores and mutexes on the kernel's objects (src/vita/melon_sync_vita.cpp), in place of upstream's.
   foreach(sym
@@ -143,14 +143,14 @@ endif()
 if(NOT VITA)
   # The desktop harness of GPU step 2 (docs/PLAN.md): with gpu2d=2 the bench composes each frame's 2D on the GPU
   # (GLES 3.0 with no window, through EGL) and compares it with melonDS's picture.
-  target_sources(ph_bench PRIVATE src/gpu2d/compose.cpp src/desktop/gl_headless.cpp src/desktop/gpu2d_check.cpp
+  target_sources(ph_bench PRIVATE src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/desktop/gl_headless.cpp src/desktop/gpu2d_check.cpp
     src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp)
   target_include_directories(ph_bench PRIVATE src/desktop)
   target_compile_definitions(ph_bench PRIVATE PH_GPU2D_HARNESS=1)
   target_link_libraries(ph_bench PRIVATE EGL GLESv2)
 
   # A frame the Vita composed (gpu2d=3 with gpu2d_dumps), composed again here and set beside it, picture by picture.
-  add_executable(gpu2d_replay src/desktop/gpu2d_replay.cpp src/gpu2d/compose.cpp src/desktop/gl_headless.cpp)
+  add_executable(gpu2d_replay src/desktop/gpu2d_replay.cpp src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/desktop/gl_headless.cpp)
   target_include_directories(gpu2d_replay PRIVATE src/gpu2d src/desktop)
   target_link_libraries(gpu2d_replay PRIVATE EGL GLESv2)
 endif()

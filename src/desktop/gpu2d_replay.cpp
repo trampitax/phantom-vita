@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     gpu2d::Composer composer;
-    if (!composer.init(false)) {
+    if (!composer.init(false, true, false)) {
         std::fprintf(stderr, "composer: %s\n", composer.error().c_str());
         return 1;
     }

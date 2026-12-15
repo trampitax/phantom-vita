@@ -15,9 +15,13 @@
 #include <string>
 #include <vector>
 
+#include "fast.hpp"
 #include "frame_data.hpp"
 
 namespace gpu2d {
+
+// What a line's BG mode makes each BG of an engine: 0 nothing, 1 text, 2 affine, 3 extended, 4 large, 5 the 3D.
+int bg_kind(int e, int bg, uint32_t dispcnt);
 
 class Composer {
 public:
@@ -25,7 +29,11 @@ public:
     // render targets' rows the other way up from GL's (only a run can tell: the bench's gpu2d_flip).
     // in_place (the Vita): the frame's data written straight into the texture's memory (after glFinish), else
     // through glTexSubImage2D.
-    bool init(bool flip = false, bool in_place = true);
+    // fast: frames composed by FastComposer (fast.hpp) where it can, the rest (and all, if it does not start) by the
+    // passes above.
+    bool init(bool flip = false, bool in_place = true, bool fast = true);
+    const FastComposer::Stats& fast_stats() const { return fast_.stats(); }
+    uint64_t slow_frames() const { return slow_frames_; }
     // Where a shader that does not compile is written, as given to the compiler (prefix + its pass + ".txt").
     void set_source_dump(std::string prefix) { dump_prefix_ = std::move(prefix); }
     void shutdown();
@@ -59,6 +67,9 @@ public:
 
 private:
     void upload(const FrameData& d);
+
+    FastComposer fast_;
+    uint64_t slow_frames_ = 0;
 
     std::string error_, dump_prefix_, notes_;
     unsigned program_ = 0, tex_ = 0, fbo_ = 0, color_ = 0;

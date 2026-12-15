@@ -1,0 +1,70 @@
+// The 2D composition made for the Vita's GPU (docs/PLAN.md): the same picture as gpu2d::Composer's first way (its
+// shaders decode VRAM and read the line records a pixel at a time: ~65 ms of GPU a frame, run 25.1), with that work
+// on the CPU and only when something changes: BGs and sprites drawn into textures (layers.hpp); each BG placed on the
+// screen by textured rectangles; and the merge drawn in rectangles over which the lines' state (priorities, windows,
+// blending, brightness) is the same, as uniforms, with no integers in the shader.
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "layers.hpp"
+
+namespace gpu2d {
+
+class FastComposer {
+public:
+    bool init(bool flip, const std::string& dump_prefix, std::string& error, std::string& notes);
+    void shutdown();
+    bool ready() const { return merge_ != 0; }
+
+    // Whether this frame uses nothing it leaves to the first way: the OBJ window, BG mosaic, the VRAM and FIFO display
+    // modes.
+    static bool supports(const FrameData& d);
+
+    // Into fbo (256x384, as Composer's picture). tex3d: the 3D layer with d.gpu3d (else d.out3d is uploaded).
+    void compose(const FrameData& d, unsigned tex3d, unsigned fbo);
+
+    struct Stats {
+        uint64_t frames = 0, bgs_drawn = 0, sprites_drawn = 0, rectangles = 0;
+        uint64_t layers_us = 0;  // the CPU drawing BGs and sprites (and their uploads)
+    };
+    const Stats& stats() const { return stats_; }
+
+private:
+    struct Picture {  // a BG's
+        BgSource source;
+        unsigned texture = 0;
+        uint32_t vram = 0, ext = 0, rows = 0;  // the versions it was drawn from, the palette rows it used
+        uint8_t palette[512];
+        uint64_t used = 0;  // the frame it was last wanted
+    };
+    struct Vertex {
+        float x, y, u, v;
+    };
+    unsigned picture(const FrameData& d, const BgSource& s);
+    void sprites(const FrameData& d);
+    void backgrounds(const FrameData& d, unsigned tex3d);
+    void merge(const FrameData& d, unsigned fbo);
+
+    unsigned copy_ = 0, clip_ = 0, merge_ = 0;
+    int u_on_ = -1, u_ord_ = -1, u_t1_ = -1, u_t2_ = -1, u_is3d_ = -1, u_obj_ = -1, u_back_ = -1, u_backt_ = -1,
+        u_fx_ = -1, u_ev_ = -1, u_master_ = -1;
+    unsigned bg_[4] = {}, bg_fbo_[4] = {};
+    unsigned obj_ = 0, out3d_ = 0;
+    std::vector<Picture> pictures_;
+    std::vector<uint32_t> pixels_, obj_pixels_;
+    // what each engine's sprites were last drawn from
+    struct Sprites {
+        bool drawn = false;
+        uint32_t vram = 0, ext = 0;
+        uint8_t oam[1024], palette[512];
+        ObjLine lines[192];
+        uint8_t mosaic[192];
+    } held_[2];
+    std::vector<Vertex> verts_;
+    Stats stats_;
+};
+
+}  // namespace gpu2d
