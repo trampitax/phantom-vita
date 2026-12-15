@@ -27,6 +27,9 @@
 //   gpu2d_in_place 1|0: the frame's data written straight into its texture (after glFinish), or by glTexSubImage2D.
 //   arm7_fast 1|0: the ARM7 run by src/arm7, or by melonDS's interpreter; the same result either way.
 //   arm7_sleep 1|0: fewer stops of the ARM9 while the ARM7 sleeps (src/arm7/sleep.hpp).
+//   gx_fast 1|0: the geometry engine by src/gx, or by melonDS; the same result either way.
+//   skip_waits 1|0 (with gx_fast): loops that wait for the geometry engine or the divider cut short (src/gx/gx.hpp).
+//   gx_trace 1 (desktop): the geometry engine's state after each run, hashed into <out>.gx (src/desktop/gx_trace.hpp).
 //   arm7_trace 1 (desktop): the ARM7's state after each slice, hashed into <out>.arm7 (src/desktop/arm7_trace.hpp).
 //   gpu2d_fast 1|0: the composition made for the Vita's GPU (src/gpu2d/fast.hpp), or the first one (~65 ms of GPU a frame).
 //   gpu3d 0|1|2 (GPU step 3): 1 records each 3D frame (with gpu2d=2 the desktop draws it on the GPU and compares
@@ -62,6 +65,7 @@
 #include "ntr/runtime.hpp"
 #include "ph_hooks.hpp"
 #include "probes.hpp"
+#include "gx.hpp"
 #include "sleep.hpp"
 #include "renderer.hpp"
 #include "ph_temple.hpp"
@@ -71,6 +75,7 @@
 #endif
 #ifndef __vita__
 #include "arm7_trace.hpp"
+#include "gx_trace.hpp"
 #endif
 
 #ifdef __vita__
@@ -139,6 +144,9 @@ struct Args {
     bool arm7_fast = true;
     bool arm7_sleep = true;
     bool arm7_trace = false;
+    bool gx_fast = true;
+    bool skip_waits = true;
+    bool gx_trace = false;
     int gpu3d_options = 0;  // gpu3d::Renderer::set_options: 1 no textures, 2 no edge marking (what costs what)
 
     // One key=value setting; false if the key is unknown.
@@ -171,6 +179,9 @@ struct Args {
         else if (k == "arm7_fast") arm7_fast = v != 0;
         else if (k == "arm7_sleep") arm7_sleep = v != 0;
         else if (k == "arm7_trace") arm7_trace = v != 0;
+        else if (k == "gx_fast") gx_fast = v != 0;
+        else if (k == "skip_waits") skip_waits = v != 0;
+        else if (k == "gx_trace") gx_trace = v != 0;
         else if (k == "gpu3d_options") gpu3d_options = v;
         else return false;
         return true;
@@ -182,10 +193,10 @@ struct Args {
         std::snprintf(buf, sizeof buf,
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
                       "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d gpu2d=%d "
-                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d arm7_fast=%d arm7_sleep=%d\n",
+                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d arm7_fast=%d arm7_sleep=%d gx_fast=%d skip_waits=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
                       sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d, gpu2d_flip, gpu2d_in_place, gpu3d, gpu3d_options, gpu2d_fast,
-                      arm7_fast, arm7_sleep);
+                      arm7_fast, arm7_sleep, gx_fast, skip_waits);
         return buf;
     }
 };
@@ -571,8 +582,11 @@ void* bench_thread(void* p) {
 #ifndef __vita__
     const bool trace = a.arm7_trace && arm7_trace::open((a.out.string() + ".arm7").c_str());
     bench::probes_arm7(a.arm7_fast, trace ? arm7_trace::after : nullptr);
+    const bool trace_gx = a.gx_trace && gx_trace::open((a.out.string() + ".gx").c_str());
+    bench::probes_gx(a.gx_fast, trace_gx ? gx_trace::after : nullptr);
 #else
     bench::probes_arm7(a.arm7_fast, nullptr);
+    bench::probes_gx(a.gx_fast, nullptr);
 #endif
     gpu2d::set_record_3d(a.gpu3d >= 1);
 #ifdef PH_GPU2D_HARNESS
@@ -599,6 +613,7 @@ void* bench_thread(void* p) {
     BenchHost host(a, std::move(script), std::move(state));
     std::unique_ptr<ntr::Runtime> rt = ntr::Runtime::create(std::move(rom), code, host, std::move(opt));
     host.attach(rt.get());
+    if (a.gx_fast) gx::install_bus(a.skip_waits);
     std::fprintf(stderr, "bench: %lu recompiled functions, %lu overlays; running\n",
                  (unsigned long)code.function_count, (unsigned long)code.overlay_count);
     phase(a.state.empty() ? "Booting" : "Booting, then the state");
@@ -630,6 +645,20 @@ void* bench_thread(void* p) {
             report += line;
         }
         report += host.check_report();
+    }
+    if (a.gx_fast) {
+        const gx::Counts& c = gx::counts;
+        char line[240];
+        std::snprintf(line, sizeof line,
+                      "geometry: %llu runs (%llu with stalled writes, %llu commands by melonDS), %llu polygons: %llu "
+                      "outside, %llu culled, %llu inside, %llu clipped\n",
+                      (unsigned long long)c.runs, (unsigned long long)c.stall_runs, (unsigned long long)c.theirs,
+                      (unsigned long long)c.polygons, (unsigned long long)c.outside, (unsigned long long)c.culled,
+                      (unsigned long long)c.inside, (unsigned long long)c.clipped);
+        report += line;
+        std::snprintf(line, sizeof line, "waits: %llu loops cut short, %llu turns not taken\n",
+                      (unsigned long long)gx::bus_counts.waits, (unsigned long long)gx::bus_counts.turns);
+        report += line;
     }
     report = head + a.describe() + sys_start + report + ui::report() + system_line("end");
     std::fputs(report.c_str(), stderr);

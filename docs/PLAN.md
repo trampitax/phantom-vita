@@ -465,6 +465,28 @@ Run 29, both on the Vita: 21.4 frames/s (19.1 in run 28.1), every frame shown. A
 game works out its next picture: geometry engine 24.0, ARM9 I/O 12.2 (the GX commands going in, most likely), ARM7 9.4,
 scheduler ~9, the ARM9 and runtime ~39.
 
+### The geometry engine, and the waits (2026-12-15)
+
+Counted on the PC, a frame that draws (one in three): 23,000 words through the command FIFO, 6,600 vertices, 2,500
+polygons (72 % outside the view, 9 % culled, 12 % whole, 7 % clipped), 3,900 normals, 200 matrix products. Nine words in
+ten come by DMA. And the ARM9 goes round ~27,000 turns of loops that only wait: for the divider and the square root
+(~25,000 reads of DIVCNT and SQRTCNT) and for the geometry engine (~4,000 reads of GXSTAT), each read through the
+runtime's slow memory path. (The runtime's ARM9 is four times as fast as the DS's, cpu_speed=4: it waits more.)
+
+- **src/gx/gx.cpp** (`gx_fast`): what GPU3D::Run does, the FIFO's writes and the DMA that feeds it, on melonDS's own
+  state. Commands read in place, the FIFO and its IRQ brought up to date once a run, NEON for matrices and vertices, one
+  floating-point reciprocal a vertex for five integer divisions (the Cortex-A9 has none), no clipper for polygons all
+  inside or all outside, the lights' products kept between normals. Exact: the engine's whole state, its queue and
+  every polygon and vertex, hashed after each run (`gx_trace=1`, with `skip_waits=0` so that both make the same runs),
+  are the same as melonDS's over the walk (600 frames, 1.5 million runs), the menus (1500) and the start (3000). The
+  NEON code is checked there through plain-C stand-ins (vec.hpp), not as ARM code.
+- **src/gx/bus.cpp** (`skip_waits`): our functions in the table through which the recompiled game reaches memory
+  (`ntr_host`). A waiting loop is taken straight to the turn in which what it reads changes, or the next event comes.
+  Exact: the ARM7's trace is the same with and without, over the same three scripts.
+
+The 2D check is still exact on every frame, the 3D one gives the figures it gave. PC, the walk, gpu2d=3 gpu3d=2: 4.15 ms
+a frame of emulation before, 1.92 after. Config 30 for the Vita; not yet run there.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

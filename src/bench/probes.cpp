@@ -2,6 +2,7 @@
 #include "probes.hpp"
 
 #include "arm7.hpp"
+#include "gx.hpp"
 #include "sleep.hpp"
 
 #include <cstdint>
@@ -121,6 +122,25 @@ using u32 = uint32_t;
         return __real_##sym args;                         \
     }
 
+#define PROBE_WRITE32(sym)                                       \
+    extern "C" void __real_##sym(melonDS::NDS* t, u32 a, u32 v); \
+    extern "C" void __wrap_##sym(melonDS::NDS* t, u32 a, u32 v) {\
+        {                                                        \
+            Scope scope(bench::kIo9);                            \
+            if (g_gx_ours && gx::is_command(a)) gx::write(*t, a, v); \
+            else __real_##sym(t, a, v);                          \
+        }                                                        \
+        arm7::after_arm9_write(*t, a);                           \
+    }
+
+#define PROBE_READ(ret, sym)                              \
+    extern "C" ret __real_##sym(melonDS::NDS* t, u32 a);  \
+    extern "C" ret __wrap_##sym(melonDS::NDS* t, u32 a) { \
+        Scope scope(bench::kIo9);                         \
+        before_read(t, a);                                \
+        return __real_##sym(t, a);                        \
+    }
+
 // (the ARM7's run by src/arm7, or by melonDS's interpreter: probes_arm7)
 bool g_arm7_ours = true;
 void (*g_arm7_after)(melonDS::ARMv4&) = nullptr;
@@ -133,39 +153,61 @@ extern "C" void __wrap__ZN7melonDS5ARMv47ExecuteILNS_14CPUExecuteModeE0EEEvv(mel
     }
     if (g_arm7_after) g_arm7_after(*t);
 }
-PROBE(kGx, void, _ZN7melonDS5GPU3D3RunEv, (melonDS::GPU3D* t), (t))
+// (the geometry engine by src/gx, or by melonDS: probes_gx)
+bool g_gx_ours = true;
+void (*g_gx_after)(melonDS::GPU3D&) = nullptr;
+extern "C" void __real__ZN7melonDS5GPU3D3RunEv(melonDS::GPU3D* t);
+extern "C" void __wrap__ZN7melonDS5GPU3D3RunEv(melonDS::GPU3D* t) {
+    {
+        Scope scope(bench::kGx);
+        if (!g_gx_ours || !gx::run(*t)) __real__ZN7melonDS5GPU3D3RunEv(t);
+    }
+    if (g_gx_after) g_gx_after(*t);
+}
+// Reading GXSTAT makes melonDS run the geometry engine from inside GPU3D.cpp, out of the wrapper's reach: run by ours
+// first, it finds nothing left to do.
+inline void before_read(melonDS::NDS* t, u32 a) {
+    if ((a & ~3u) == 0x04000600u) __wrap__ZN7melonDS5GPU3D3RunEv(gx::engine(*t));
+}
 PROBE(kTimers, void, _ZN7melonDS3NDS9RunTimersEj, (melonDS::NDS* t, u32 cpu), (t, cpu))
-PROBE(kDma, void, _ZN7melonDS3DMA3RunEv, (melonDS::DMA* t), (t))
+extern "C" void __real__ZN7melonDS3DMA3RunEv(melonDS::DMA* t);
+extern "C" void __wrap__ZN7melonDS3DMA3RunEv(melonDS::DMA* t) {
+    Scope scope(bench::kDma);
+    if (!g_gx_ours || !gx::run_dma(*t)) __real__ZN7melonDS3DMA3RunEv(t);
+}
 // (u64 is unsigned long on 64-bit Linux, unsigned long long on the Vita: the mangled names differ.)
 #if defined(__LP64__)
 PROBE_THEN(kSystem, _ZN7melonDS3NDS9RunSystemEm, (melonDS::NDS* t, unsigned long ts), (t, ts), arm7::after_system(*t))
 #else
 PROBE_THEN(kSystem, _ZN7melonDS3NDS9RunSystemEy, (melonDS::NDS* t, unsigned long long ts), (t, ts), arm7::after_system(*t))
 #endif
-PROBE(kIo9, u8, _ZN7melonDS3NDS9ARM9Read8Ej, (melonDS::NDS* t, u32 a), (t, a))
-PROBE(kIo9, u16, _ZN7melonDS3NDS10ARM9Read16Ej, (melonDS::NDS* t, u32 a), (t, a))
-PROBE(kIo9, u32, _ZN7melonDS3NDS10ARM9Read32Ej, (melonDS::NDS* t, u32 a), (t, a))
+PROBE_READ(u8, _ZN7melonDS3NDS9ARM9Read8Ej)
+PROBE_READ(u16, _ZN7melonDS3NDS10ARM9Read16Ej)
+PROBE_READ(u32, _ZN7melonDS3NDS10ARM9Read32Ej)
 PROBE_THEN(kIo9, _ZN7melonDS3NDS10ARM9Write8Ejh, (melonDS::NDS* t, u32 a, u8 v), (t, a, v),
            arm7::after_arm9_write(*t, a))
 PROBE_THEN(kIo9, _ZN7melonDS3NDS11ARM9Write16Ejt, (melonDS::NDS* t, u32 a, u16 v), (t, a, v),
            arm7::after_arm9_write(*t, a))
-PROBE_THEN(kIo9, _ZN7melonDS3NDS11ARM9Write32Ejj, (melonDS::NDS* t, u32 a, u32 v), (t, a, v),
-           arm7::after_arm9_write(*t, a))
-PROBE(kIo9, u8, _ZN7melonDS3NDS11ARM9IORead8Ej, (melonDS::NDS* t, u32 a), (t, a))
-PROBE(kIo9, u16, _ZN7melonDS3NDS12ARM9IORead16Ej, (melonDS::NDS* t, u32 a), (t, a))
-PROBE(kIo9, u32, _ZN7melonDS3NDS12ARM9IORead32Ej, (melonDS::NDS* t, u32 a), (t, a))
+PROBE_WRITE32(_ZN7melonDS3NDS11ARM9Write32Ejj)
+PROBE_READ(u8, _ZN7melonDS3NDS11ARM9IORead8Ej)
+PROBE_READ(u16, _ZN7melonDS3NDS12ARM9IORead16Ej)
+PROBE_READ(u32, _ZN7melonDS3NDS12ARM9IORead32Ej)
 PROBE_THEN(kIo9, _ZN7melonDS3NDS12ARM9IOWrite8Ejh, (melonDS::NDS* t, u32 a, u8 v), (t, a, v),
            arm7::after_arm9_write(*t, a))
 PROBE_THEN(kIo9, _ZN7melonDS3NDS13ARM9IOWrite16Ejt, (melonDS::NDS* t, u32 a, u16 v), (t, a, v),
            arm7::after_arm9_write(*t, a))
-PROBE_THEN(kIo9, _ZN7melonDS3NDS13ARM9IOWrite32Ejj, (melonDS::NDS* t, u32 a, u32 v), (t, a, v),
-           arm7::after_arm9_write(*t, a))
+PROBE_WRITE32(_ZN7melonDS3NDS13ARM9IOWrite32Ejj)
 
 namespace bench {
 
 void probes_arm7(bool ours, void (*after)(melonDS::ARMv4&)) {
     g_arm7_ours = ours;
     g_arm7_after = after;
+}
+
+void probes_gx(bool ours, void (*after)(melonDS::GPU3D&)) {
+    g_gx_ours = ours;
+    g_gx_after = after;
 }
 
 void probes_timing(int sample_every) {

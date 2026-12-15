@@ -1,0 +1,142 @@
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+
+#include "gx.hpp"
+#include "melon_open.hpp"
+#include "ntr/recomp.h"
+#include "sleep.hpp"
+
+extern "C" {
+extern NtrHostApi ntr_host;  // the recompiled game's (func_table.c), filled in when it was loaded
+}
+
+namespace gx {
+
+BusCounts bus_counts;
+
+namespace {
+
+NtrHostApi g_runtime;  // the runtime's functions, for all the rest
+bool g_skip = false;
+
+constexpr uint32_t kGxStat = 0x04000600, kDivCnt = 0x04000280, kSqrtCnt = 0x040002B0;
+// GXSTAT's bits that a loop may see change and go on: the FIFO's level and the matrix stacks'. (The game's loops wait
+// for bits 14, 25 or 27.)
+constexpr uint32_t kGxStatLevels = 0x01FF3F00;
+
+// The last reads of a register that code waits on.
+struct Last {
+    uint32_t addr = 0, value = 0, before = 0;  // what it gave, and the read before it
+    int64_t cycles = 0;
+    int32_t turn = 0;  // cycles between the last two
+    uint32_t r[15] = {};
+} last;
+
+// Whether this read is one more turn of a loop that does nothing but wait. (A register may hold what was read.)
+inline bool waiting(const NtrCpu* c, uint32_t addr) {
+    const int64_t since = c->cycles - last.cycles;
+    const bool again = addr == last.addr && since > 0 && since < 32;
+    bool same = again && int32_t(since) == last.turn;
+    for (int i = 0; i < 15 && same; i++)
+        same = c->r[i] == last.r[i] || (last.r[i] == last.before && c->r[i] == last.value);
+    last.turn = again ? int32_t(since) : 0;
+    if (!same) {
+        last.addr = addr;
+        std::memcpy(last.r, c->r, sizeof last.r);
+    }
+    return same;
+}
+inline uint32_t seen(const NtrCpu* c, uint32_t value) {
+    last.before = last.value;
+    last.value = value;
+    last.cycles = c->cycles;
+    return value;
+}
+
+inline uint32_t gxstat(const melonDS::GPU3D& g) {
+    const uint32_t level = g.CmdFIFO.Level();
+    return g.GXStat | ((g.PosMatrixStackPointer & 0x1F) << 8) | ((g.ProjMatrixStackPointer & 1) << 13) | (level << 16) |
+           (level < 128 ? 1u << 25 : 0) | (level == 0 ? 1u << 26 : 0);
+}
+
+uint32_t read_gxstat(NtrCpu* c, melonDS::NDS& n) {
+    melonDS::GPU3D& g = n.GPU.GPU3D;
+    const bool wait = g_skip && waiting(c, kGxStat);
+    n.ARM9Timestamp = uint64_t(c->cycles);
+    g.Run();
+    uint32_t v = gxstat(g);
+    if (wait && !((v ^ last.value) & ~kGxStatLevels)) {
+        // Turn by turn, without the turns in which the engine is still busy with the same command.
+        const uint32_t from = v;
+        const int32_t turn = last.turn;
+        uint64_t turns = 0;
+        for (;;) {
+            const int64_t left = (c->next_event - 1 - c->cycles) / turn;
+            if (c->next_event - 1 <= c->cycles || left <= 0) break;
+            // (the first turn at or past the cycle in which the engine takes its next command)
+            const int64_t due = (int64_t(g.Timestamp) + g.CycleCount) << n.ARM9ClockShift;
+            const int64_t busy = g.CycleCount > 0 ? (due - c->cycles + turn - 1) / turn : 1;
+            const int64_t k = std::min(left, std::max<int64_t>(busy, 1));
+            turns += uint64_t(k);
+            c->cycles += k * turn;
+            n.ARM9Timestamp = uint64_t(c->cycles);
+            g.Run();
+            v = gxstat(g);
+            if ((v ^ from) & ~kGxStatLevels) break;
+        }
+        bus_counts.waits += turns != 0;
+        bus_counts.turns += turns;
+    }
+    return seen(c, v);
+}
+
+// The divider's or the square root's: it changes only at an event of melonDS's scheduler.
+uint32_t read_busy(NtrCpu* c, melonDS::NDS& n, uint32_t addr) {
+    const uint32_t v = addr == kDivCnt ? n.DivCnt : n.SqrtCnt;
+    if (g_skip && waiting(c, addr) && v == last.value && (v & 0x8000) && c->next_event - 1 > c->cycles) {
+        const int32_t turn = last.turn;
+        const int64_t k = (c->next_event - 1 - c->cycles) / turn;
+        c->cycles += k * turn;
+        bus_counts.waits += k != 0;
+        bus_counts.turns += uint64_t(k);
+    }
+    n.ARM9Timestamp = uint64_t(c->cycles);
+    return seen(c, v);
+}
+
+uint32_t read32(NtrCpu* c, uint32_t a) {
+    if (a == kGxStat && running()) return read_gxstat(c, *running());
+    return g_runtime.read32_slow(c, a);
+}
+
+uint32_t read16(NtrCpu* c, uint32_t a) {
+    if ((a == kDivCnt || a == kSqrtCnt) && running()) return read_busy(c, *running(), a);
+    return g_runtime.read16_slow(c, a);
+}
+
+void write32(NtrCpu* c, uint32_t a, uint32_t v) {
+    melonDS::NDS* n = running();
+    // (a word can hold four commands; one that finds the FIFO full stalls the ARM9, which is the runtime's to see to)
+    if (!is_command(a) || !n || n->GPU.GPU3D.CmdFIFO.Level() > 250 ||
+        (n->CPUStop & (melonDS::CPUStop_DMA9 | melonDS::CPUStop_GXStall))) {
+        g_runtime.write32_slow(c, a, v);
+        return;
+    }
+    n->ARM9Timestamp = uint64_t(c->cycles);
+    write(*n, a, v);
+    arm7::after_arm9_write(*n, a);
+    c->next_event = std::min<int64_t>(c->next_event, int64_t(n->ARM9Target));
+}
+
+}  // namespace
+
+void install_bus(bool skip_waits) {
+    g_skip = skip_waits;
+    g_runtime = ntr_host;
+    ntr_host.read32_slow = read32;
+    ntr_host.read16_slow = read16;
+    ntr_host.write32_slow = write32;
+}
+
+}  // namespace gx

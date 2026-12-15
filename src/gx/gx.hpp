@@ -1,0 +1,72 @@
+// The geometry engine, run faster than by melonDS and with the same result, cycle by cycle: what GPU3D::Run does, and
+// the writes to the command FIFO (through the linker's --wrap, see src/bench/probes.cpp).
+//
+// A frame in which Phantom Hourglass draws sends some 23,000 words of commands through the FIFO: 6,600 vertices (2,500
+// polygons, seven in ten outside the view), 6,500 texture coordinates, 3,900 normals, 200 matrix products. melonDS
+// took ~24 ms for them on the Vita, and the ARM9's side of it ~12 ms more. What differs here:
+//   - the commands are read where they lie in the FIFO, and the FIFO, its IRQ and its DMA brought up to date once at
+//     the end of the run, not at every second word (nothing sees them in between);
+//   - matrix products and vertices go through NEON;
+//   - the Cortex-A9 has no integer division: one floating-point reciprocal a vertex, corrected to be exact, stands
+//     for the five divisions of the viewport and the depth;
+//   - a polygon all outside one plane, or all inside, skips the clipper, and vertices are not copied from one buffer
+//     to the next (melonDS: up to ten copies of 64 bytes each);
+//   - the products of light and material colours are kept between normals.
+// The state stays in melonDS's GPU3D, in its form, so either can run the next command (melonDS's own code still does
+// where it reads the state by itself, and for what upstream adds: widescreen, joined screens, the command hook).
+//
+// Not kept: Vertex::HiresPosition, which only melonDS's OpenGL renderers read (none is used here).
+#pragma once
+
+#include <cstdint>
+
+namespace melonDS {
+class DMA;
+class GPU3D;
+class NDS;
+}
+
+namespace gx {
+
+// What GPU3D::Run does. False, and nothing done: one of upstream's additions is on, which only melonDS's code knows.
+bool run(melonDS::GPU3D& g);
+
+// An address of the command FIFO (0x04000400-0x040005CB), which write() takes.
+inline bool is_command(uint32_t addr) { return addr - 0x04000400u < 0x1CCu; }
+// What NDS::ARM9Write32 does for one.
+void write(melonDS::NDS& n, uint32_t addr, uint32_t val);
+
+// What DMA::Run does for one that feeds the FIFO from main RAM (nine words in ten come this way): all but its last
+// word without the general memory functions. False, and nothing done, for any other.
+bool run_dma(melonDS::DMA& d);
+
+// (for callers that see neither class whole)
+melonDS::GPU3D* engine(melonDS::NDS& n);
+
+// What the commands came to since the start (for choosing what to make faster).
+struct Counts {
+    uint64_t runs = 0, stall_runs = 0, theirs = 0;  // with words in the stall queue; left to melonDS's ExecuteCommand
+    uint64_t polygons = 0, outside = 0, culled = 0, inside = 0, clipped = 0;
+};
+extern Counts counts;
+
+// ---- the recompiled game's accesses to the geometry engine, the divider and the square root (bus.cpp) ----
+
+// Puts ours before the runtime's slow memory functions in the table the game calls through (ntr_host): the FIFO's
+// writes, GXSTAT and the divider's and square root's control registers go straight to melonDS's state.
+//
+// With `skip_waits`, a loop that only waits for one of them (the game has some thirty, 3 to 11 cycles a turn, and went
+// round them ~27,000 times in a frame that draws) is taken to the turn in which what it reads changes, or the
+// runtime's next event comes: the same cycle, without the turns between. Such a loop is known by two turns alike: the
+// same read, the same number of cycles apart, with the same registers.
+void install_bus(bool skip_waits);
+
+// The console whose geometry engine ran last (null before the first run).
+melonDS::NDS* running();
+
+struct BusCounts {
+    uint64_t waits = 0, turns = 0;  // loops cut short, and turns not taken
+};
+extern BusCounts bus_counts;
+
+}  // namespace gx
