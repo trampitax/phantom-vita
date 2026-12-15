@@ -460,6 +460,11 @@ console as it is (the sound driver, the microphone, save states):
   1172 stops a frame instead of 2806. This one moves the timing a little: one frame in 20 compared over the same three
   scripts, 288 pictures, all the same.
 
+Run 29, both on the Vita: 21.4 frames/s (19.1 in run 28.1), every frame shown. ARM7 8.4 ms a frame (12.7), timers 0.9
+(2.0), scheduler 7.9 (8.4), 1189 stops. A frame is now 46.5 ms: 21 ms in two of three, 99 ms in the third, in which the
+game works out its next picture: geometry engine 24.0, ARM9 I/O 12.2 (the GX commands going in, most likely), ARM7 9.4,
+scheduler ~9, the ARM9 and runtime ~39.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).
