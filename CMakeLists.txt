@@ -69,13 +69,13 @@ add_custom_command(
   VERBATIM)
 
 add_executable(ph_bench
-  src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/gx/gx.cpp src/gx/bus.cpp src/gpu2d/renderer.cpp
+  src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp
   ${PH_SRC}/ph_game.cpp ${PH_SRC}/ph_hooks.cpp ${PH_SRC}/ph_pad_hooks.cpp ${PH_SRC}/ph_text.cpp
   ${PH_SRC}/ph_warp.cpp ${PH_SRC}/ph_temple.cpp ${PH_HD_FONT_SRC})
-target_include_directories(ph_bench PRIVATE src/bench src/arm7 src/gx src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
+target_include_directories(ph_bench PRIVATE src/bench src/arm7 src/gx src/spu src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
 target_compile_options(ph_bench PRIVATE -O2)
-# (melonDS's geometry counts on signed numbers that wrap around)
-set_source_files_properties(src/gx/gx.cpp PROPERTIES COMPILE_OPTIONS -fwrapv)
+# (melonDS's geometry and sound count on signed numbers that wrap around)
+set_source_files_properties(src/gx/gx.cpp src/spu/spu.cpp PROPERTIES COMPILE_OPTIONS -fwrapv)
 # The runtime and melonDS call each other: listed twice for linkers that search each archive once ($<LINK_GROUP:RESCAN>
 # is not offered for the Vita platform).
 target_link_libraries(ph_bench PRIVATE ph_game ntr_runtime melonds_core ntr_runtime melonds_core ntr_common)
@@ -145,7 +145,7 @@ endif()
 if(NOT VITA)
   # The desktop harness of GPU step 2 (docs/PLAN.md): with gpu2d=2 the bench composes each frame's 2D on the GPU
   # (GLES 3.0 with no window, through EGL) and compares it with melonDS's picture.
-  target_sources(ph_bench PRIVATE src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/desktop/gl_headless.cpp src/desktop/gpu2d_check.cpp src/desktop/arm7_trace.cpp src/desktop/gx_trace.cpp
+  target_sources(ph_bench PRIVATE src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/desktop/gl_headless.cpp src/desktop/gpu2d_check.cpp src/desktop/arm7_trace.cpp src/desktop/gx_trace.cpp src/desktop/spu_trace.cpp
     src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp)
   target_include_directories(ph_bench PRIVATE src/desktop)
   target_compile_definitions(ph_bench PRIVATE PH_GPU2D_HARNESS=1)

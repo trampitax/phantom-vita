@@ -21,6 +21,7 @@
 namespace melonDS {
 class ARMv4;
 class GPU3D;
+class SPU;
 }
 
 namespace bench {
@@ -33,6 +34,9 @@ void probes_arm7(bool ours, void (*after)(melonDS::ARMv4&));
 
 // The same for the geometry engine: src/gx, or melonDS's.
 void probes_gx(bool ours, void (*after)(melonDS::GPU3D&));
+
+// The same for the sound mixer: src/spu, or melonDS's.
+void probes_spu(bool ours, void (*after)(melonDS::SPU&));
 
 // 0: off (the wrappers only forward the call); N: time one call in N.
 void probes_timing(int sample_every);

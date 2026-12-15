@@ -4,6 +4,7 @@
 #include "arm7.hpp"
 #include "gx.hpp"
 #include "sleep.hpp"
+#include "spu.hpp"
 
 #include <cstdint>
 
@@ -175,11 +176,21 @@ extern "C" void __wrap__ZN7melonDS3DMA3RunEv(melonDS::DMA* t) {
     Scope scope(bench::kDma);
     if (!g_gx_ours || !gx::run_dma(*t)) __real__ZN7melonDS3DMA3RunEv(t);
 }
+bool g_spu_ours = true;
+void (*g_spu_after)(melonDS::SPU&) = nullptr;
+inline void after_system(melonDS::NDS& n) {
+    static melonDS::NDS* known = nullptr;
+    if (known != &n) {
+        known = &n;
+        if (g_spu_ours || g_spu_after) spu::install(n, g_spu_ours, g_spu_after);
+    }
+    arm7::after_system(n);
+}
 // (u64 is unsigned long on 64-bit Linux, unsigned long long on the Vita: the mangled names differ.)
 #if defined(__LP64__)
-PROBE_THEN(kSystem, _ZN7melonDS3NDS9RunSystemEm, (melonDS::NDS* t, unsigned long ts), (t, ts), arm7::after_system(*t))
+PROBE_THEN(kSystem, _ZN7melonDS3NDS9RunSystemEm, (melonDS::NDS* t, unsigned long ts), (t, ts), after_system(*t))
 #else
-PROBE_THEN(kSystem, _ZN7melonDS3NDS9RunSystemEy, (melonDS::NDS* t, unsigned long long ts), (t, ts), arm7::after_system(*t))
+PROBE_THEN(kSystem, _ZN7melonDS3NDS9RunSystemEy, (melonDS::NDS* t, unsigned long long ts), (t, ts), after_system(*t))
 #endif
 PROBE_READ(u8, _ZN7melonDS3NDS9ARM9Read8Ej)
 PROBE_READ(u16, _ZN7melonDS3NDS10ARM9Read16Ej)
@@ -208,6 +219,11 @@ void probes_arm7(bool ours, void (*after)(melonDS::ARMv4&)) {
 void probes_gx(bool ours, void (*after)(melonDS::GPU3D&)) {
     g_gx_ours = ours;
     g_gx_after = after;
+}
+
+void probes_spu(bool ours, void (*after)(melonDS::SPU&)) {
+    g_spu_ours = ours;
+    g_spu_after = after;
 }
 
 void probes_timing(int sample_every) {

@@ -29,5 +29,6 @@
 #include "FIFO.h"
 #include "GPU3D.h"
 #include "NDS.h"
+#include "SPU.h"
 #undef private
 #undef protected

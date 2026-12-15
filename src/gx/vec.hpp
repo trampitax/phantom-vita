@@ -1,4 +1,4 @@
-// The few NEON operations src/gx uses. On the desktop the same names over plain arrays, so that the code the Vita runs
+// The few NEON operations src/gx and src/spu use. On the desktop the same names over plain arrays, so that the code the Vita runs
 // is the code checked against melonDS there.
 #pragma once
 
@@ -19,6 +19,15 @@ struct int64x2_t {
 inline int32x4_t vld1q_s32(const int32_t* p) { return {{p[0], p[1], p[2], p[3]}}; }
 inline void vst1q_s32(int32_t* p, int32x4_t a) {
     for (int i = 0; i < 4; i++) p[i] = a.v[i];
+}
+struct int16x4_t {
+    int16_t v[4];
+};
+inline int16x4_t vld1_s16(const int16_t* p) { return {{p[0], p[1], p[2], p[3]}}; }
+inline int32x4_t vmovl_s16(int16x4_t a) { return {{a.v[0], a.v[1], a.v[2], a.v[3]}}; }
+inline int32x4_t vmlaq_n_s32(int32x4_t s, int32x4_t a, int32_t b) {
+    for (int i = 0; i < 4; i++) s.v[i] = int32_t(uint32_t(s.v[i]) + uint32_t(a.v[i]) * uint32_t(b));
+    return s;
 }
 inline int32x2_t vget_low_s32(int32x4_t a) { return {{a.v[0], a.v[1]}}; }
 inline int32x2_t vget_high_s32(int32x4_t a) { return {{a.v[2], a.v[3]}}; }
