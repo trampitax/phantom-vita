@@ -346,6 +346,44 @@ Risks: Cg integer speed (DSVita's renderer shows it works); the composition shad
 into variants per BG mode if the compiler struggles); VRAM changed mid-frame (raster effects through VRAM, not seen
 in the scenes tried).
 
+## Where a frame goes with the 2D on the GPU (2026-12-15)
+
+Run 24 (config 24: gpu2d=3, every part timed one call in 16), ms a frame, means: scheduler (melonDS's events, with
+taking the frame's data at VBlank) 19.7, waiting for the 3D thread 15.2, ARM7 13.0, recompiled ARM9 and runtime
+10.0, geometry 8.3 (~28 on the game's tick), ARM9 I/O 4.2, timers and DMA 2.2, the 2D itself ~3; 13.2 frames/s.
+The 3D wait is melonDS's own (`FinishRendering` at VCOUNT 192): the rasteriser takes ~100 ms a picture on its core.
+Before the blue-rectangle fix the counts' drift let the emulation run past it, which is why runs 20.2-22 were faster
+(16.1 frames/s) with a wrong 3D now and then.
+
+Run 24.1, VRAM regions copied only when changed (0.03 of 8 a frame): scheduler 14.1, taking the data 2.9 ms (the
+3D copied pixel by pixel, a row at a time since), 14.2 frames/s timed.
+
+## GPU step 3: the 3D on the GPU (plan)
+
+Why: the 3D thread's ~100 ms a picture makes the emulation wait ~15 ms a frame, and holds a core. Expected: the wait
+gone (~56 ms a frame, ~17-18 frames/s), and a core free for later work (the ARM7).
+
+As step 2 did, without changing upstream:
+1. **Record, not draw.** Our `Renderer3D` (in place of `SoftRenderer3D`, in Mode::Gpu) takes, at `RenderFrame`
+   (VCOUNT 215): the polygon and vertex RAM (`GPU3D.RenderPolygonRAM`, `RenderVertexRAM`, counts), the render
+   state (DISP3DCNT, clear colour/depth/attributes, alpha test, fog, toon and edge tables, the 3D X scroll), and the
+   flattened texture and texture palette VRAM (`MakeVRAMFlat_TextureCoherent`, `_TexPalCoherent`, copied only when
+   changed, as the 2D's). `FinishRendering` and `GetLine` wait for nothing; the merge pass reads the 3D layer from
+   the 3D pass's picture instead of `out3d`.
+2. **The PC first.** A 3D pass in the shared GLSL/Cg source: polygons as triangles (melonDS's vertex positions,
+   already transformed: 2D screen coordinates, depth, w), textures decoded in the shader from the VRAM block (the 7
+   formats), the depth test (Z or W buffer), alpha test and blending; then per-pixel effects in a pass of their own:
+   edge marking, fog, toon/highlight, anti-aliasing last (or never). References: melonDS's `GPU3D_OpenGL.cpp` and
+   its shaders (GL 3.x), DSVita's `src/core/graphics/gpu_3d` (vitaGL).
+3. **Checked against melonDS's software 3D,** as step 2: the desktop harness compares the 3D layer. Exact is not
+   to be had (melonDS's own GL renderer is not), so the check counts pixels that differ by more than a small
+   amount, and dumps pictures; the target is "looks the same" in the bench's scenes and menus.
+4. **The Vita.** The same programs in Cg (step 2's rules: floor() before every float made an integer, no
+   arrays, `row`/`line`), compiled at start with the others; the 3D picture into a target the merge reads.
+
+Open: how far polygon counts reach on the Vita's GPU (DSVita manages), shadow polygons (polygon ID tests), and the
+game's display capture of the 3D (if Phantom Hourglass uses it, as the touch screen's effects might).
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).
