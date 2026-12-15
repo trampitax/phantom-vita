@@ -2,8 +2,10 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <string>
 
 #include "NDS.h"
+#include "gx.hpp"
 
 namespace gx_trace {
 
@@ -27,12 +29,44 @@ void queue(const F& f) {
     for (uint32_t i = 0; i < f.Level(); i++) mix(f.Peek(i).Command, f.Peek(i).Param);
 }
 
+// Each finished picture: its polygons alone, without the time they came at, into <path>.pic.
+std::FILE* g_pictures = nullptr;
+bool g_flushed = false;
+
+void picture(const melonDS::GPU3D& g) {
+    if (!g.FlushRequest || g_flushed) return void(g_flushed = g.FlushRequest);
+    g_flushed = true;
+    gx::sync(const_cast<melonDS::GPU3D&>(g));
+    const uint64_t kept = g_hash;
+    g_hash = 14695981039346656037ull;
+    mix(g.FlushAttributes, g.NumVertices, g.NumPolygons, g.NumOpaquePolygons);
+    for (uint32_t k = 0; k < g.NumPolygons; k++) {
+        const melonDS::Polygon& p = g.CurPolygonRAM[k];
+        mix(p.NumVertices, p.WBuffer, p.Attr, p.TexParam, p.TexPalette, p.Degenerate, p.FacingView, p.Type, p.VTop,
+            p.VBottom, p.SortKey);
+        for (uint32_t i = 0; i < p.NumVertices; i++) {
+            const melonDS::Vertex& v = *p.Vertices[i];
+            mix(p.FinalZ[i], p.FinalW[i]);
+            all(v.Position), all(v.FinalPosition), all(v.FinalColor), all(v.TexCoords);
+        }
+    }
+    static unsigned n = 0;
+    std::fprintf(g_pictures, "%u %016llx polygons %u frame %u line %u at %llu\n", n++, (unsigned long long)g_hash, g.NumPolygons,
+                 unsigned(g.NDS.NumFrames), unsigned(g.NDS.GPU.VCount), (unsigned long long)g.NDS.ARM9Timestamp);
+    g_hash = kept;
+}
+
 }  // namespace
 
-bool open(const char* path) { return (g_file = std::fopen(path, "w")) != nullptr; }
+bool open(const char* path) {
+    g_pictures = std::fopen((std::string(path) + ".pic").c_str(), "w");
+    return (g_file = std::fopen(path, "w")) != nullptr;
+}
 
 void after(melonDS::GPU3D& g) {
     if (!g_file) return;
+    picture(g);
+    if (gx::instant()) return;  // (the rest is the geometry thread's, and its timing not melonDS's)
     mix(g.Timestamp, g.CycleCount, g.VertexPipeline, g.NormalPipeline, g.PolygonPipeline, g.VertexSlotCounter,
         g.VertexSlotsFree, g.GXStat, g.NumPushPopCommands, g.NumTestCommands, g.MatrixMode, g.ClipMatrixDirty,
         g.ProjMatrixStackPointer, g.PosMatrixStackPointer, g.TexMatrixStackPointer, g.NumCommands, g.CurCommand,

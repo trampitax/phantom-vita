@@ -1,8 +1,12 @@
 #include "gx.hpp"
 
 #include "melon_open.hpp"
+#include "ring.hpp"
 #include "sleep.hpp"
 #include "vec.hpp"
+
+#include <cstdio>
+#include <thread>
 
 namespace melonDS {
 extern int FfccWideExtra;
@@ -16,6 +20,8 @@ namespace gx {
 Counts counts;
 
 static melonDS::NDS* g_running = nullptr;
+static bool g_instant = false;   // (the engine takes no time; below, "The engine taking no time")
+bool instant() { return g_instant; }
 melonDS::NDS* running() { return g_running; }
 
 namespace {
@@ -50,6 +56,7 @@ constexpr u8 kParams[256] = {
 // ---- time (the pipelines, as GPU3D.cpp has them) ----
 
 INLINE void add_cycles(GPU3D& g, s32 num) {
+    if (g_instant) return;
     g.CycleCount += num;
     g.VertexPipeline = g.VertexPipeline > num ? g.VertexPipeline - num : 0;
     if (g.PolygonPipeline > 0) {
@@ -70,22 +77,36 @@ INLINE void add_cycles(GPU3D& g, s32 num) {
 }
 
 INLINE void submit_cmd(GPU3D& g) {
+    if (g_instant) return;
     if (!(g.VertexSlotsFree & 1)) g.NextVertexSlot();
     else add_cycles(g, 1);
     g.NormalPipeline = 0;
 }
 INLINE void delayed4(GPU3D& g) {
+    if (g_instant) return;
     add_cycles(g, g.NormalPipeline + 1);
     g.NormalPipeline = 0;
 }
 INLINE void delayed6(GPU3D& g) {
+    if (g_instant) return;
     add_cycles(g, g.VertexPipeline > 2 ? g.VertexPipeline - 2 + 1 : g.NormalPipeline + 1);
     g.NormalPipeline = 0;
 }
 INLINE void delayed8(GPU3D& g) {
+    if (g_instant) return;
     add_cycles(g, g.VertexPipeline > 0 ? g.VertexPipeline + 1 : g.NormalPipeline + 1);
     g.NormalPipeline = 0;
 }
+
+INLINE void stall_polygons(GPU3D& g, s32 delay, s32 nonstall) {
+    if (!g_instant) g.StallPolygonPipeline(delay, nonstall);
+}
+
+// What the geometry thread keeps for itself with the engine taking no time, where melonDS's own is the emulation's.
+struct Own {
+    s32 pos_sp, proj_sp;  // the stack pointers (the emulation's are read in GXSTAT)
+    bool overflow;        // DISP3DCNT's bit 13, until the two threads meet
+} own;
 
 // ---- matrices ----
 
@@ -432,7 +453,8 @@ void submit_polygon(GPU3D& g) {
     }
 
     if (g.NumPolygons >= 2048 || g.NumVertices + n > 6144) {
-        g.DispCnt |= 1 << 13;
+        if (g_instant) own.overflow = true;
+        else g.DispCnt |= 1 << 13;
         return;
     }
 
@@ -701,7 +723,7 @@ INLINE void signed10(u32 v, s16* to) {
 // ---- commands ----
 
 void light_direction(GPU3D& g, u32 v) {
-    g.StallPolygonPipeline(8 + 1, 2);
+    stall_polygons(g, 8 + 1, 2);
     const u32 l = v >> 30;
     s16 d[3];
     signed10(v, d);
@@ -730,16 +752,17 @@ void viewport(GPU3D& g, u32 v) {
 void matrix_stack(GPU3D& g, u32 cmd, u32 param) {
     delayed4(g);
     const u32 mode = g.MatrixMode;
-    if (cmd == 0x11 || cmd == 0x12) g.NumPushPopCommands--;
+    if (!g_instant && (cmd == 0x11 || cmd == 0x12)) g.NumPushPopCommands--;
+    const auto error = [&g] { if (!g_instant) g.GXStat |= 1 << 15; };  // (else the emulation's: shadow())
     if (mode == 0 || mode == 3) {
         s32* m = mode ? g.TexMatrix : g.ProjMatrix;
         s32* stack = mode ? g.TexMatrixStack : g.ProjMatrixStack;
-        s32& sp = mode ? g.TexMatrixStackPointer : g.ProjMatrixStackPointer;
+        s32& sp = mode ? g.TexMatrixStackPointer : g_instant ? own.proj_sp : g.ProjMatrixStackPointer;
         if (cmd == 0x11) {
-            if (sp > 0) g.GXStat |= 1 << 15;
+            if (sp > 0) error();
             sp = (sp + 1) & 1;
         } else if (cmd == 0x12) {
-            if (sp == 0) g.GXStat |= 1 << 15;
+            if (sp == 0) error();
             sp = (sp - 1) & 1;
         }
         if (cmd == 0x11 || cmd == 0x13) {
@@ -752,17 +775,18 @@ void matrix_stack(GPU3D& g, u32 cmd, u32 param) {
         }
         return;
     }
+    s32& pos_sp = g_instant ? own.pos_sp : g.PosMatrixStackPointer;
     u32 at;
     if (cmd == 0x11) {
-        at = g.PosMatrixStackPointer;
-        g.PosMatrixStackPointer = (at + 1) & 0x3F;
+        at = pos_sp;
+        pos_sp = (at + 1) & 0x3F;
     } else if (cmd == 0x12) {
-        g.PosMatrixStackPointer = (g.PosMatrixStackPointer - (s32(param << 26) >> 26)) & 0x3F;
-        at = g.PosMatrixStackPointer;
+        pos_sp = (pos_sp - (s32(param << 26) >> 26)) & 0x3F;
+        at = pos_sp;
     } else {
         at = param & 0x1F;
     }
-    if (at > 30) g.GXStat |= 1 << 15;
+    if (at > 30) error();
     at &= 0x1F;
     if (cmd == 0x11 || cmd == 0x13) {
         copy_matrix(g.PosMatrixStack[at], g.PosMatrix);
@@ -816,7 +840,7 @@ INLINE void first_word(GPU3D& g, u32 cmd) {
     case 0x23: submit_cmd(g); break;
     case 0x34:
     case 0x71: delayed8(g); break;
-    case 0x70: g.StallPolygonPipeline(10 + 1, 0); break;
+    case 0x70: stall_polygons(g, 10 + 1, 0); break;
     default: delayed4(g); break;
     }
 }
@@ -835,14 +859,14 @@ INLINE void long_command(GPU3D& g, u32 cmd, const u32* p) {
         for (int i = 0; i < 128; i++) g.ShininessTable[i] = u8(p[i >> 2] >> (8 * (i & 3)));
         break;
     case 0x71:
-        g.NumTestCommands -= 2;
+        if (!g_instant) g.NumTestCommands -= 2;
         g.CurVertex[0] = s16(p[0]);
         g.CurVertex[1] = s16(p[0] >> 16);
         g.CurVertex[2] = s16(p[1]);
         g.PosTest();
         break;
     case 0x70:
-        g.NumTestCommands -= 3;
+        if (!g_instant) g.NumTestCommands -= 3;
         g.BoxTest(p);
         break;
     }
@@ -973,7 +997,7 @@ INLINE void short_command(GPU3D& g, u32 cmd, u32 v) {
         add_cycles(g, 1);
         break;
     case 0x40:
-        g.StallPolygonPipeline(1, 0);
+        stall_polygons(g, 1, 0);
         g.PolygonMode = v & 3;
         g.VertexNum = 0;
         g.VertexNumInPoly = 0;
@@ -985,8 +1009,9 @@ INLINE void short_command(GPU3D& g, u32 cmd, u32 v) {
     case 0x41: delayed8(g); break;
     case 0x50:
         delayed4(g);
-        g.FlushRequest = 1;
         g.FlushAttributes = v & 3;
+        if (g_instant) break;
+        g.FlushRequest = 1;
         g.CycleCount = 325;
         g.VertexPipeline = 0;
         g.NormalPipeline = 0;
@@ -997,7 +1022,7 @@ INLINE void short_command(GPU3D& g, u32 cmd, u32 v) {
     case 0x60: viewport(g, v); break;
     case 0x72:
         delayed6(g);
-        g.NumTestCommands--;
+        if (!g_instant) g.NumTestCommands--;
         g.VecTest(v);
         break;
     default: delayed4(g); break;
@@ -1190,13 +1215,218 @@ INLINE void fifo_write(GPU3D& g, u32 cmd, u32 val) {
     g.CmdFIFOWrite(e);
 }
 
+// ---- the engine taking no time ----
+//
+// A command goes out of the emulation as soon as it is written, so its queue is empty, save after a SwapBuffers: the
+// words behind it wait in melonDS's queue until the VBlank. What the game can see at once (GXSTAT: the stacks' levels
+// and their error, the queue) the emulation works out itself, in shadow(); everything else is the geometry thread's
+// (the matrices, the lights, the vertices and polygons of the list in progress), with two bits of melonDS's state kept
+// apart in `own`. The two meet (meet()) when the emulation needs the rest: at the VBlank that takes a finished list, at
+// a test command, when the game reads a result or a matrix, and for a save state. So what comes out does not depend
+// on how fast either runs.
+
+// The emulation's side.
+struct Shadow {
+    bool valid = false;  // it and the thread's state are what melonDS's say
+    u32 words = 0;       // of the command in progress
+    u32 mode = 0;
+    s32 tex_sp = 0;
+} shade;
+
+bool g_threaded = false;
+Ring<Entry, 16384>* g_ring = nullptr;
+GPU3D* g_engine = nullptr;
+
+// A word of a command, on the geometry thread (or in place).
+INLINE void work(GPU3D& g, const Entry& e) {
+    const u32 cmd = e.Command, need = kParams[cmd];
+    if (need <= 1) return short_command(g, cmd, e.Param);
+    g.ExecParams[g.ExecParamCount++] = e.Param;
+    if (g.ExecParamCount < need) return;
+    g.ExecParamCount = 0;
+    long_command(g, cmd, g.ExecParams);
+}
+
+[[noreturn]] void thread_loop() {
+    g_ring->work([](const Entry& e) { work(*g_engine, e); });
+}
+
+void start_thread() {
+    // (never destroyed: the thread waits on it to the end of the program)
+    using Queue = Ring<Entry, 16384>;
+    alignas(Queue) static unsigned char at[sizeof(Queue)];
+    g_ring = new (at) Queue;
+#ifdef __vita__
+    const SceUID t = sceKernelCreateThread(
+        "geometry", [](SceSize, void*) -> int { thread_loop(); }, 0x10000100, 64 * 1024, 0, 0, nullptr);
+    const int r = t < 0 ? t : sceKernelStartThread(t, 0, nullptr);
+    if (r < 0) {
+        std::fprintf(stderr, "gx: cannot start the geometry thread (0x%08x); working without it\n", unsigned(r));
+        g_threaded = false;
+    }
+#else
+    std::thread(thread_loop).detach();
+#endif
+}
+
+void meet(GPU3D& g) {
+    if (!shade.valid) return;
+    if (g_threaded && g_ring->wait()) counts.waits++;
+    if (own.overflow) g.DispCnt |= 1 << 13;
+    own.overflow = false;
+}
+
+// The thread's state from melonDS's. (The thread has nothing to do.)
+COLD void adopt(GPU3D& g) {
+    load_state(g);
+    own = {g.PosMatrixStackPointer, g.ProjMatrixStackPointer, false};
+    shade = {true, g.ExecParamCount, g.MatrixMode, g.TexMatrixStackPointer};
+    g.VertexPipeline = g.NormalPipeline = g.PolygonPipeline = g.VertexSlotCounter = 0;
+    g.VertexSlotsFree = 1;
+    g_engine = &g;
+    if (g_threaded && !g_ring) start_thread();
+}
+
+// And back.
+void give_back(GPU3D& g) {
+    if (!shade.valid) return;
+    meet(g);
+    save_state(g);
+    shade.valid = false;
+}
+
+// What a command does to GXSTAT, and when the two must meet.
+COLD void test(GPU3D& g) {
+    meet(g);  // (melonDS's BoxTest writes GXSTAT, and all three count cycles)
+    g.CycleCount = 0;
+}
+void shadow(GPU3D& g, u32 cmd, u32 v) {
+    switch (cmd) {
+    case 0x10: shade.mode = v & 3; break;
+    case 0x11 ... 0x14: {
+        bool error;
+        if (shade.mode == 0 || shade.mode == 3) {
+            s32& sp = shade.mode ? shade.tex_sp : g.ProjMatrixStackPointer;
+            error = (cmd == 0x11 && sp > 0) || (cmd == 0x12 && sp == 0);
+            if (cmd <= 0x12) sp ^= 1;
+        } else {
+            s32& sp = g.PosMatrixStackPointer;
+            u32 at = v & 0x1F;
+            if (cmd == 0x11) at = sp, sp = (sp + 1) & 0x3F;
+            else if (cmd == 0x12) at = sp = (sp - (s32(v << 26) >> 26)) & 0x3F;
+            error = at > 30;
+        }
+        if (error) g.GXStat |= 1 << 15;
+        break;
+    }
+    case 0x50:
+        g.FlushRequest = 1;
+        g.CycleCount = 325;  // (how far an ARM9 stopped at the full queue moves on at a time, until the VBlank)
+        if (g_threaded) g_ring->flush();
+        break;
+    case 0x70 ... 0x72: test(g); break;
+    }
+}
+
+INLINE void feed(GPU3D& g, const Entry& e) {
+    if (g_threaded) g_ring->put(e);
+    else work(g, e);
+    const u32 cmd = e.Command, need = kParams[cmd];
+    if (need > 1) {
+        if (++shade.words < need) return;
+        shade.words = 0;
+    }
+    if (cmd - 0x10 < 5 || cmd - 0x50 < 0x23) shadow(g, cmd, e.Param);
+}
+
+// The words that waited behind a SwapBuffers, up to the next one.
+void drain(GPU3D& g) {
+    while (!g.FlushRequest && !g.CmdPIPE.IsEmpty()) {
+        const Entry e = g.CmdFIFORead();
+        if (e.Command == 0x11 || e.Command == 0x12) g.NumPushPopCommands--;
+        else if (e.Command >= 0x70 && e.Command <= 0x72) g.NumTestCommands--;
+        feed(g, e);
+    }
+    if (g.CmdPIPE.IsEmpty()) g.GXStat &= ~(1u << 27);
+    clear_busy(g);
+}
+
+void run_instant(GPU3D& g) {
+    g.Timestamp = g.NDS.ARM9Timestamp >> g.NDS.ARM9ClockShift;
+    if (!g.GeometryEnabled) return;
+    if (!shade.valid) adopt(g);
+    if (!g.FlushRequest) {
+        g.CycleCount = 0;
+        if (!g.CmdPIPE.IsEmpty() || (g.GXStat & (1 << 27))) drain(g);
+    }
+    if (g_threaded) g_ring->show();
+}
+
+INLINE void write_instant(GPU3D& g, u32 cmd, u32 val) {
+    Entry e;
+    e._contents = 0;
+    e.Command = u8(cmd);
+    e.Param = val;
+    if (!shade.valid || (!g.FlushRequest && !g.CmdPIPE.IsEmpty())) run_instant(g);
+    if (g.FlushRequest) return g.CmdFIFOWrite(e);
+    feed(g, e);
+    if (g.GXStat >> 30) g.CheckFIFOIRQ();
+}
+
 }  // namespace
 
+void set_instant(bool on, bool threaded) {
+    g_instant = on;
+    g_threaded = threaded;
+}
+
+void before_access(melonDS::NDS& n, u32 addr) {
+    if (g_instant && addr - 0x04000604u < 0xA0) meet(n.GPU.GPU3D);
+}
+void before_status_write(melonDS::NDS& n) {
+    if (g_instant) give_back(n.GPU.GPU3D);
+}
+
+}  // namespace gx
+
+// What melonDS does with the list in progress and the state as a whole (linked with -Wl,--wrap).
+extern "C" {
+void __real__ZN7melonDS5GPU3D6VBlankEv(melonDS::GPU3D*);
+void __wrap__ZN7melonDS5GPU3D6VBlankEv(melonDS::GPU3D* g) {
+    if (gx::g_instant && g->FlushRequest) gx::meet(*g);
+    __real__ZN7melonDS5GPU3D6VBlankEv(g);
+}
+void __real__ZN7melonDS5GPU3D5ResetEv(melonDS::GPU3D*);
+void __wrap__ZN7melonDS5GPU3D5ResetEv(melonDS::GPU3D* g) {
+    if (gx::g_instant) gx::give_back(*g);
+    __real__ZN7melonDS5GPU3D5ResetEv(g);
+}
+void __real__ZN7melonDS5GPU3D11DoSavestateEPNS_9SavestateE(melonDS::GPU3D*, melonDS::Savestate*);
+void __wrap__ZN7melonDS5GPU3D11DoSavestateEPNS_9SavestateE(melonDS::GPU3D* g, melonDS::Savestate* file) {
+    if (gx::g_instant) gx::give_back(*g);
+    __real__ZN7melonDS5GPU3D11DoSavestateEPNS_9SavestateE(g, file);
+}
+}
+
+namespace gx {
+
+void sync(GPU3D& g) {
+    if (g_instant) meet(g);
+}
+
+// (an engine that starts taking no time, or stops, does so between runs)
 GPU3D* engine(melonDS::NDS& n) { return &n.GPU.GPU3D; }
 
 bool run(GPU3D& g) {
-    if (melonDS::FfccWideExtra || melonDS::FfccGxReplaying || melonDS::FfccGxCommandHook || ffcc_join_screens) return false;
+    if (melonDS::FfccWideExtra || melonDS::FfccGxReplaying || melonDS::FfccGxCommandHook || ffcc_join_screens) {
+        if (g_instant) {
+            give_back(g);
+            g_instant = false;
+        }
+        return false;
+    }
     g_running = &g.NDS;
+    if (g_instant) return run_instant(g), true;
     const u64 now = g.NDS.ARM9Timestamp >> g.NDS.ARM9ClockShift;
     if (!g.GeometryEnabled || g.FlushRequest || (g.CmdPIPE.IsEmpty() && !(g.GXStat & (1 << 27)))) {
         g.Timestamp = now;
@@ -1219,7 +1449,8 @@ void write(melonDS::NDS& n, u32 addr, u32 val) {
     if (!g.GeometryEnabled) return;
     addr &= ~3u;
     if (addr >= 0x04000440) {
-        fifo_write(g, (addr & 0x1FC) >> 2, val);
+        if (g_instant) write_instant(g, (addr & 0x1FC) >> 2, val);
+        else fifo_write(g, (addr & 0x1FC) >> 2, val);
         return;
     }
     // Packed: four commands in a word, then their parameters.
@@ -1233,7 +1464,10 @@ void write(melonDS::NDS& n, u32 addr, u32 val) {
         g.ParamCount++;
     }
     for (;;) {
-        if ((g.CurCommand & 0xFF) || (g.NumCommands == 4 && g.CurCommand == 0)) fifo_write(g, g.CurCommand & 0xFF, val);
+        if ((g.CurCommand & 0xFF) || (g.NumCommands == 4 && g.CurCommand == 0)) {
+            if (g_instant) write_instant(g, g.CurCommand & 0xFF, val);
+            else fifo_write(g, g.CurCommand & 0xFF, val);
+        }
         if (g.ParamCount >= g.TotalParams) {
             g.CurCommand >>= 8;
             if (--g.NumCommands == 0) break;

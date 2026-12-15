@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "NDS.h"
+#include "gx.hpp"
 
 namespace melonDS {
 extern int32_t FfccMaxIterationCycles;  // (upstream's patched NDS.cpp: how far NextTarget may go without an event)
@@ -61,7 +62,7 @@ void after_arm9_write(melonDS::NDS& n, uint32_t addr) {
     if (!g_long) return;
     const uint32_t io = addr - 0x04000000u;
     const bool timer = io >= 0x100 && io < 0x110, dma = io >= 0xB0 && io < 0xE0;
-    const bool geometry = (io >= 0x400 && io < 0x600 && !g_drawing) || (io >= 0x600 && io < 0x604);
+    const bool geometry = (io >= 0x400 && io < 0x600 && !g_drawing && !(gx::instant() && !(n.GPU.GPU3D.GXStat >> 30))) || (io >= 0x600 && io < 0x604);
     const bool irq = io >= 0x210 && io < 0x214 && (n.IE[0] & kGeometryIrq);
     if (!timer && !dma && !geometry && !irq && !n.HaltInterrupted(1)) return;
     g_long = false;

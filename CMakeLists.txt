@@ -96,6 +96,10 @@ target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS3GPU11SetRendererEOS
 # The DS's memories at aligned addresses (src/arm9/memory.cpp).
 target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS3NDSC1EONS_7NDSArgsEiPv"
   "-Wl,--wrap=_ZN7melonDS3NDSC2EONS_7NDSArgsEiPv")
+# The geometry engine on a thread of its own (src/gx/gx.cpp): the two meet before melonDS takes its state.
+foreach(sym _ZN7melonDS5GPU3D6VBlankEv _ZN7melonDS5GPU3D5ResetEv _ZN7melonDS5GPU3D11DoSavestateEPNS_9SavestateE)
+  target_link_options(ph_bench PRIVATE "-Wl,--wrap=${sym}")
+endforeach()
 # (NDS::RunSystem takes a u64: unsigned long on 64-bit Linux, unsigned long long elsewhere.)
 if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT WIN32)
   set(PROBE_RUN_SYSTEM _ZN7melonDS3NDS9RunSystemEm)

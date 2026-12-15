@@ -31,6 +31,8 @@
 //   skip_waits 1|0 (with gx_fast): loops that wait for the geometry engine or the divider cut short (src/gx/gx.hpp).
 //   spu_fast 1|0: the sound mixed by src/spu, or by melonDS; the same samples either way.
 //   spu_trace 1 (desktop): the sound after each mix, hashed into <out>.spu (src/desktop/spu_trace.hpp).
+//   gx_instant 0|1|2 (with gx_fast): the geometry engine taking no time (src/gx/gx.hpp), which is not melonDS's
+//     timing; 1 in place, 2 on a thread of its own, the same result.
 //   gx_trace 1 (desktop): the geometry engine's state after each run, hashed into <out>.gx (src/desktop/gx_trace.hpp).
 //   arm7_trace 1 (desktop): the ARM7's state after each slice, hashed into <out>.arm7 (src/desktop/arm7_trace.hpp).
 //   gpu2d_fast 1|0: the composition made for the Vita's GPU (src/gpu2d/fast.hpp), or the first one (~65 ms of GPU a frame).
@@ -152,6 +154,7 @@ struct Args {
     bool arm7_trace = false;
     bool gx_fast = true;
     bool skip_waits = true;
+    int gx_instant = 0;
     bool gx_trace = false;
     bool arm9_calls = true;  // the recompiled game's computed calls by src/arm9/calls.cpp
     bool spu_fast = true;
@@ -197,6 +200,7 @@ struct Args {
         else if (k == "arm7_trace") arm7_trace = v != 0;
         else if (k == "gx_fast") gx_fast = v != 0;
         else if (k == "skip_waits") skip_waits = v != 0;
+        else if (k == "gx_instant") gx_instant = v;
         else if (k == "spu_fast") spu_fast = v != 0;
         else if (k == "spu_trace") spu_trace = v != 0;
         else if (k == "gx_trace") gx_trace = v != 0;
@@ -217,11 +221,11 @@ struct Args {
         std::snprintf(buf, sizeof buf,
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
                       "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d gpu2d=%d "
-                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d arm7_fast=%d arm7_sleep=%d gx_fast=%d skip_waits=%d spu_fast=%d "
+                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d arm7_fast=%d arm7_sleep=%d gx_fast=%d skip_waits=%d gx_instant=%d spu_fast=%d "
                       "gpu_profile=%d gpu3d_repeat=%d gpu3d_check=%d sound=%d arm9_calls=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
                       sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d, gpu2d_flip, gpu2d_in_place, gpu3d, gpu3d_options, gpu2d_fast,
-                      arm7_fast, arm7_sleep, gx_fast, skip_waits, spu_fast, gpu_profile, gpu3d_repeat, gpu3d_check, sound, arm9_calls);
+                      arm7_fast, arm7_sleep, gx_fast, skip_waits, gx_instant, spu_fast, gpu_profile, gpu3d_repeat, gpu3d_check, sound, arm9_calls);
         return buf;
     }
 };
@@ -653,6 +657,7 @@ void* bench_thread(void* p) {
 #endif
 
     phase("Creating the runtime");
+    gx::set_instant(a.gx_fast && a.gx_instant, a.gx_instant >= 2);
     BenchHost host(a, std::move(script), std::move(state));
     std::unique_ptr<ntr::Runtime> rt = ntr::Runtime::create(std::move(rom), code, host, std::move(opt));
     host.attach(rt.get());
@@ -702,6 +707,11 @@ void* bench_thread(void* p) {
                       (unsigned long long)c.polygons, (unsigned long long)c.outside, (unsigned long long)c.culled,
                       (unsigned long long)c.inside, (unsigned long long)c.clipped);
         report += line;
+        if (a.gx_instant) {
+            std::snprintf(line, sizeof line, "geometry taking no time, %s; %llu waits for it\n",
+                          a.gx_instant >= 2 ? "on its own thread" : "in place", (unsigned long long)c.waits);
+            report += line;
+        }
         std::snprintf(line, sizeof line, "waits: %llu loops cut short, %llu turns not taken\n",
                       (unsigned long long)gx::bus_counts.waits, (unsigned long long)gx::bus_counts.turns);
         report += line;

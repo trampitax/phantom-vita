@@ -28,6 +28,18 @@ class NDS;
 
 namespace gx {
 
+// The engine taking no time, its work done on a thread of its own (or in place). Not melonDS's timing: a command is done
+// the moment it is written, so the ARM9 never waits for the engine, save after a SwapBuffers, which holds the queue
+// until the VBlank as on the DS. The polygons that come of the same commands are the same, whether threaded or not.
+// Set before the runtime is created.
+void set_instant(bool on, bool threaded);
+bool instant();
+// Until the thread has done all it was given: the state and the list in progress can be read.
+void sync(melonDS::GPU3D& g);
+// Before melonDS's code reads one of the engine's registers, and before it writes GXSTAT or the 1-dot depth.
+void before_access(melonDS::NDS& n, uint32_t addr);
+void before_status_write(melonDS::NDS& n);
+
 // What GPU3D::Run does. False, and nothing done: one of upstream's additions is on, which only melonDS's code knows.
 bool run(melonDS::GPU3D& g);
 
@@ -47,6 +59,7 @@ melonDS::GPU3D* engine(melonDS::NDS& n);
 struct Counts {
     uint64_t runs = 0, stall_runs = 0, theirs = 0;  // with words in the stall queue; left to melonDS's ExecuteCommand
     uint64_t polygons = 0, outside = 0, culled = 0, inside = 0, clipped = 0;
+    uint64_t waits = 0;  // of the emulation for the geometry thread
 };
 extern Counts counts;
 

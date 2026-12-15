@@ -567,6 +567,25 @@ as before, with far fewer loads and stores on the way through. What it gives on 
 53.9 ms, where the game draws, and two of 13.4; 80.7 ms against the 50.2 of full speed. Parts of the long one, timed (61.3 ms):
 ARM9 21, geometry 12.3, scheduler 11.3 (with what it calls), ARM7 8.9, 2D recording 3.5, ARM9 I/O 2.1.
 
+### The geometry engine on a thread of its own (2026-12-16)
+
+`gx_instant=2` (off by default until it has run on the Vita). The engine's work (12.3 ms of the refresh that draws, run 37)
+goes to another core. In its way: how long melonDS's engine takes over a polygon depends on whether the polygon is kept, so with
+its timing each thread would wait for the other at every one. So the engine here takes no time: a command is done when it is
+written, the ARM9 never waits, and only a SwapBuffers holds the queue until the VBlank. Not melonDS's timing any more.
+
+- The emulation parses the writes, puts the commands in a queue (`src/gx/ring.hpp`) and keeps what GXSTAT shows (the
+  stacks' levels, their error). The thread has the matrices, lights, vertices and polygons (`src/gx/gx.cpp`).
+- They meet at the VBlank that takes a finished list, at a test command, when the game reads a result or a matrix (it reads the
+  clip matrix some 6 times a picture), and for a save state. What comes out does not depend on either's speed.
+- The ARM9's stops are no longer held short while the geometry engine works (`src/arm7/sleep.cpp`).
+
+On the PC: every finished 3D picture the same, polygon by polygon and in the same frame, as with melonDS's timing: 600 (walk), 501
+(menus), 1732 (boot). Of the sound's samples 1 % differ: one effect starts a little sooner. With and without the thread
+(`gx_instant` 2 and 1) the same pictures at the same cycle and the same sound, six runs over. `gx_trace` writes each
+picture's hash to `<out>.gx.pic`. The geometry in the emulation's thread: 0.27 to 0.07 ms a frame; waits ~26 us a picture.
+Configs 38 and 39 (timed).
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).
