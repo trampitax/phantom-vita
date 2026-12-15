@@ -22,6 +22,9 @@ FrameLines g_frames[2];
 int g_back = 0;           // the frame being recorded
 bool g_have_last = false;
 FrameData g_data[2];      // Mode::Frames
+bool g_record_3d = false;
+gpu3d::Frame g_3d_recorded;  // the frame melonDS's 3D renderer is drawing (or drew last)
+gpu3d::Frame g_3d[2];        // Mode::Frames: the one each g_data's out3d came from
 int g_data_back = 0;
 bool g_have_data = false;
 Sink g_sink;               // Mode::Gpu: where each frame's data goes
@@ -98,6 +101,46 @@ void take(melonDS::GPU& gpu, FrameData& d) {
         h.version[r] = g_region_version[r];
         g_stats.region_copies++;
     }
+}
+
+// The 3D frame melonDS's renderer is handed (Start3DRendering), as frame3d.hpp keeps it.
+void record_3d(const melonDS::GPU3D& g, gpu3d::Frame& f) {
+    f.dispcnt = g.RenderDispCnt;
+    f.alpha_ref = g.RenderAlphaRef;
+    f.clear_attr1 = g.RenderClearAttr1;
+    f.clear_attr2 = g.RenderClearAttr2;
+    std::memcpy(f.toon, g.RenderToonTable, sizeof f.toon);
+    std::memcpy(f.edge, g.RenderEdgeTable, sizeof f.edge);
+    f.fog_color = g.RenderFogColor;
+    f.fog_offset = g.RenderFogOffset;
+    f.fog_shift = g.RenderFogShift;
+    std::memcpy(f.fog_density, g.RenderFogDensityTable, sizeof f.fog_density);
+    f.polys.clear();
+    f.verts.clear();
+    for (melonDS::u32 i = 0; i < g.RenderNumPolygons; i++) {
+        const melonDS::Polygon* p = g.RenderPolygonRAM[i];
+        gpu3d::Polygon q;
+        q.attr = p->Attr;
+        q.texparam = p->TexParam;
+        q.texpal = p->TexPalette;
+        q.first = uint32_t(f.verts.size());
+        q.count = p->NumVertices;
+        q.wbuffer = p->WBuffer;
+        q.translucent = p->Translucent;
+        q.shadow_mask = p->IsShadowMask;
+        q.shadow = p->IsShadow;
+        q.facing = p->FacingView;
+        q.line = p->Type == 1;
+        q.degenerate = p->Degenerate;
+        for (melonDS::u32 j = 0; j < p->NumVertices; j++) {
+            const melonDS::Vertex* v = p->Vertices[j];
+            f.verts.push_back({v->FinalPosition[0], v->FinalPosition[1], uint32_t(p->FinalZ[j]), uint32_t(p->FinalW[j]),
+                               v->FinalColor[0], v->FinalColor[1], v->FinalColor[2], v->TexCoords[0],
+                               v->TexCoords[1]});
+        }
+        f.polys.push_back(q);
+    }
+    f.recorded++;
 }
 
 void record(EngineLine& l, const melonDS::GPU2D& u, uint16_t master_brightness) {
@@ -210,7 +253,14 @@ public:
         if (g_mode != Mode::Gpu) soft_->DrawSprites(line);
     }
 
-    void Start3DRendering() override { soft_->Start3DRendering(); }
+    void Start3DRendering() override {
+        soft_->Start3DRendering();  // (melonDS's renderer brings the flattened texture VRAM up to date first)
+        if (g_record_3d) {
+            record_3d(GPU.GPU3D, g_3d_recorded);
+            g_3d_recorded.tex.assign(GPU.VRAMFlat_Texture, GPU.VRAMFlat_Texture + sizeof GPU.VRAMFlat_Texture);
+            g_3d_recorded.texpal.assign(GPU.VRAMFlat_TexPal, GPU.VRAMFlat_TexPal + sizeof GPU.VRAMFlat_TexPal);
+        }
+    }
     void Finish3DRendering() override {
         const auto t0 = std::chrono::steady_clock::now();
         soft_->Finish3DRendering();
@@ -225,6 +275,8 @@ public:
         const bool whole = g_frames[g_back].recorded >= 192;
         if (g_mode == Mode::Frames && whole) {
             fill(g_data[g_data_back]);
+            // (melonDS drew the out3d just taken from the frame recorded at the last Start3DRendering)
+            if (g_record_3d) g_3d[g_data_back] = g_3d_recorded;
             g_data_ready = true;
         } else if (g_mode == Mode::Gpu) {
             if (whole) {
@@ -342,6 +394,10 @@ void set_sink(const Sink& sink) { g_sink = sink; }
 Stats stats() { return g_stats; }
 const FrameLines* last_frame() { return g_have_last ? &g_frames[g_back ^ 1] : nullptr; }
 const FrameData* last_data() { return g_have_data ? &g_data[g_data_back ^ 1] : nullptr; }
+void set_record_3d(bool on) { g_record_3d = on; }
+const gpu3d::Frame* last_3d() {
+    return g_have_data && g_record_3d && g_3d[g_data_back ^ 1].recorded ? &g_3d[g_data_back ^ 1] : nullptr;
+}
 
 }  // namespace gpu2d
 

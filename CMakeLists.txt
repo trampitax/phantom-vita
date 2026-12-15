@@ -143,7 +143,8 @@ endif()
 if(NOT VITA)
   # The desktop harness of GPU step 2 (docs/PLAN.md): with gpu2d=2 the bench composes each frame's 2D on the GPU
   # (GLES 3.0 with no window, through EGL) and compares it with melonDS's picture.
-  target_sources(ph_bench PRIVATE src/gpu2d/compose.cpp src/desktop/gl_headless.cpp src/desktop/gpu2d_check.cpp)
+  target_sources(ph_bench PRIVATE src/gpu2d/compose.cpp src/desktop/gl_headless.cpp src/desktop/gpu2d_check.cpp
+    src/gpu3d/render3d.cpp)
   target_include_directories(ph_bench PRIVATE src/desktop)
   target_compile_definitions(ph_bench PRIVATE PH_GPU2D_HARNESS=1)
   target_link_libraries(ph_bench PRIVATE EGL GLESv2)

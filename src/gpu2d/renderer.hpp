@@ -8,6 +8,7 @@
 
 #include <cstdint>
 
+#include "../gpu3d/frame3d.hpp"
 #include "frame_data.hpp"
 #include "line_state.hpp"
 
@@ -51,5 +52,10 @@ const FrameLines* last_frame();
 
 // Mode::Frames: the last whole frame's data (valid until the next frame ends), or null.
 const FrameData* last_data();
+
+// GPU step 3: record each 3D frame melonDS renders (set before the runtime is created). Mode::Frames: last_3d is
+// the one last_data's out3d was drawn from (valid until the next frame ends), or null.
+void set_record_3d(bool on);
+const gpu3d::Frame* last_3d();
 
 }  // namespace gpu2d

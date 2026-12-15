@@ -1,10 +1,13 @@
 // The desktop harness of GPU step 2 (see gpu2d_check.hpp).
 #include "gpu2d_check.hpp"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 #include "compose.hpp"
+#include "../gpu3d/render3d.hpp"
 #include "gl_headless.hpp"
 #include "renderer.hpp"
 
@@ -23,6 +26,53 @@ struct Gpu2dCheck::Impl {
     uint64_t exact[2] = {}, bad_pixels[2] = {}, bad_lines[2] = {};
     gpu2d::Composer::Unsupported unsupported;  // lines, summed over the frames compared
     uint64_t unsupported_frames = 0;           // frames compared with anything not composed yet
+
+    // GPU step 3: the 3D layer drawn on the GPU (gpu3d::Renderer) against melonDS's (FrameData::out3d)
+    bool r3d_tried = false, r3d_ready = false;
+    gpu3d::Renderer r3d;
+    std::vector<uint32_t> ours3d;
+    uint64_t f3d = 0, f3d_exact = 0, px_exact = 0, px_close = 0, px_coverage = 0, px_off = 0;
+    int dumps3d_left = 4;
+
+    // melonDS's 3D, ours, and where they differ (red: one drew and the other not; yellow: colour off by more than 2
+    // in a channel or alpha different; blue: off by 1-2), each widened from 6 bits.
+    void dump3d(uint64_t frame, const uint32_t* melon) {
+        char name[32];
+        std::snprintf(name, sizeof name, "-3d-%05llu.ppm", (unsigned long long)frame);
+        std::FILE* f = std::fopen((prefix.string() + name).c_str(), "wb");
+        if (!f) return;
+        std::fprintf(f, "P6\n768 192\n255\n");
+        std::vector<uint8_t> row(768 * 3);
+        for (int y = 0; y < 192; y++) {
+            for (int x = 0; x < 256; x++) {
+                const uint32_t m = melon[y * 256 + x], o = ours3d[y * 256 + x];
+                auto rgb = [](uint32_t c, uint8_t* d) {
+                    d[0] = uint8_t((c & 0x3F) << 2), d[1] = uint8_t(((c >> 8) & 0x3F) << 2), d[2] = uint8_t(((c >> 16) & 0x3F) << 2);
+                };
+                rgb(m, &row[x * 3]);
+                rgb(o, &row[(256 + x) * 3]);
+                uint8_t* d = &row[(512 + x) * 3];
+                const int k = classify(m, o);
+                d[0] = k == 1 || k == 2 ? 255 : 0;
+                d[1] = k == 2 ? 255 : 0;
+                d[2] = k == 3 ? 255 : 0;
+            }
+            std::fwrite(row.data(), 1, row.size(), f);
+        }
+        std::fclose(f);
+    }
+    // 0 the same, 1 one drew and the other not, 2 off by more than 2 (or alpha), 3 off by 1-2
+    static int classify(uint32_t m, uint32_t o) {
+        if (m == o) return 0;
+        if (((m >> 24) != 0) != ((o >> 24) != 0)) return 1;
+        if ((m >> 24) != (o >> 24)) return 2;
+        int worst = 0;
+        for (int c = 0; c < 24; c += 8) {
+            const int dm = int((m >> c) & 0x3F), dout = int((o >> c) & 0x3F);
+            worst = std::max(worst, std::abs(dm - dout));
+        }
+        return worst > 2 ? 2 : worst ? 3 : 0;
+    }
 
     // melonDS's picture next to ours (engine A over engine B), and where they differ.
     void dump(uint64_t frame, const uint32_t* const melon[2]) {
@@ -57,6 +107,7 @@ Gpu2dCheck::Gpu2dCheck(std::filesystem::path dump_prefix, int dumps, int dump_ev
 
 Gpu2dCheck::~Gpu2dCheck() {
     if (impl_->ready) impl_->composer.shutdown();
+    if (impl_->r3d_ready) impl_->r3d.shutdown();
     delete impl_;
 }
 
@@ -77,6 +128,34 @@ void Gpu2dCheck::frame(const uint32_t* top, const uint32_t* bottom) {
     m.composer.compose(*d);
     m.composer.read(m.ours);
     m.compared++;
+
+    if (const gpu3d::Frame* f3 = gpu2d::last_3d()) {
+        if (!m.r3d_tried) {
+            m.r3d_tried = true;
+            m.r3d_ready = m.r3d.init();
+            if (!m.r3d_ready) std::fprintf(stderr, "gpu3d check: %s\n", m.r3d.error().c_str());
+        }
+        if (m.r3d_ready) {
+            m.r3d.draw(*f3);
+            m.r3d.read(m.ours3d);
+            m.f3d++;
+            uint64_t bad = 0;
+            for (int i = 0; i < 256 * 192; i++) {
+                switch (Impl::classify(d->out3d[i], m.ours3d[i])) {
+                    case 0: m.px_exact++; break;
+                    case 1: m.px_coverage++, bad++; break;
+                    case 2: m.px_off++, bad++; break;
+                    default: m.px_close++; break;
+                }
+            }
+            if (!bad) m.f3d_exact++;
+            const bool due3d = m.f3d == 1 || (m.dump_every > 0 && m.f3d % uint64_t(m.dump_every) == 0);
+            if ((bad && m.dumps3d_left > 0) || due3d) {
+                if (bad && m.dumps3d_left > 0) m.dumps3d_left--;
+                m.dump3d(d->frame, d->out3d);
+            }
+        }
+    }
 
     const gpu2d::Composer::Unsupported u = gpu2d::Composer::unsupported(*d);
     m.unsupported.display_mode += u.display_mode;
@@ -146,7 +225,18 @@ std::string Gpu2dCheck::report() const {
                   px ? 100.0 * double(m.bad_pixels[1]) / px : 0.0, double(m.bad_lines[1]) / n,
                   double(m.unsupported.display_mode) / n, double(m.unsupported.obj_mosaic) / n,
                   (unsigned long long)m.unsupported_frames);
-    return buf;
+    std::string r = buf;
+    if (m.f3d) {
+        const double p3 = double(m.f3d) * 256 * 192;
+        std::snprintf(buf, sizeof buf,
+                      "gpu3d check: %llu frames, %llu exact; pixels: %.2f%% the same, %.2f%% off by 1-2, %.2f%% off "
+                      "by more (or alpha), %.2f%% drawn by one only\n",
+                      (unsigned long long)m.f3d, (unsigned long long)m.f3d_exact, 100.0 * double(m.px_exact) / p3,
+                      100.0 * double(m.px_close) / p3, 100.0 * double(m.px_off) / p3,
+                      100.0 * double(m.px_coverage) / p3);
+        r += buf;
+    }
+    return r;
 }
 
 }  // namespace desktop

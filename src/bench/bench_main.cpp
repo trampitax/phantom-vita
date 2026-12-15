@@ -119,6 +119,7 @@ struct Args {
     int gpu2d_dump_every = 0;
     bool gpu2d_flip = false;
     bool gpu2d_in_place = true;
+    int gpu3d = 0;  // GPU step 3: 1 records each 3D frame (with gpu2d=2 the desktop draws it and compares)
 
     // One key=value setting; false if the key is unknown.
     bool set(const std::string& kv) {
@@ -145,6 +146,7 @@ struct Args {
         else if (k == "gpu2d_dump_every") gpu2d_dump_every = v;
         else if (k == "gpu2d_flip") gpu2d_flip = v != 0;
         else if (k == "gpu2d_in_place") gpu2d_in_place = v != 0;
+        else if (k == "gpu3d") gpu3d = v;
         else return false;
         return true;
     }
@@ -539,6 +541,7 @@ void* bench_thread(void* p) {
     opt.fps_probe = a.fps_probe;
     ntr::set_render_timing(true);
     bench::probes_timing(a.timing);
+    gpu2d::set_record_3d(a.gpu3d >= 1);
 #ifdef PH_GPU2D_HARNESS
     gpu2d::set_mode(a.gpu2d >= 3 ? gpu2d::Mode::Gpu : a.gpu2d == 2 ? gpu2d::Mode::Frames
                     : a.gpu2d == 1 ? gpu2d::Mode::Record : gpu2d::Mode::Off);

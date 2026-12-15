@@ -1,0 +1,43 @@
+// GPU step 3 (docs/PLAN.md): what the GPU needs to draw one DS 3D picture, recorded from melonDS's GPU3D when it hands
+// a frame to its renderer (Renderer::Start3DRendering, VCOUNT 215): the polygons, already transformed, clipped and
+// sorted as melonDS's software rasteriser takes them, the rendering state, and the texture VRAM.
+//
+// Values as melonDS keeps them: positions in screen pixels (0-256, 0-192), depth (FinalZ) and w (FinalW) as 24-bit
+// integers, vertex colours 9 bits a channel (0-511: the software renderer takes the top 6), texture coordinates
+// 12.4 fixed point.
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+namespace gpu3d {
+
+struct Vertex {
+    int32_t x, y;      // FinalPosition
+    uint32_t z, w;     // the polygon's FinalZ, FinalW for this vertex
+    int32_t r, g, b;   // FinalColor
+    int16_t s, t;      // TexCoords
+};
+
+struct Polygon {
+    uint32_t attr = 0, texparam = 0, texpal = 0;
+    uint32_t first = 0, count = 0;  // its vertices in Frame::verts
+    bool wbuffer = false, translucent = false, shadow_mask = false, shadow = false, facing = false, line = false,
+         degenerate = false;
+};
+
+struct Frame {
+    uint32_t dispcnt = 0;  // DISP3DCNT as rendered
+    uint8_t alpha_ref = 0;
+    uint32_t clear_attr1 = 0, clear_attr2 = 0;
+    uint16_t toon[32] = {}, edge[8] = {};
+    uint32_t fog_color = 0, fog_offset = 0, fog_shift = 0;
+    uint8_t fog_density[34] = {};
+    std::vector<Polygon> polys;
+    std::vector<Vertex> verts;
+    // the texture and texture palette VRAM, flattened (melonDS's VRAMFlat_Texture, VRAMFlat_TexPal)
+    std::vector<uint8_t> tex, texpal;
+    uint64_t recorded = 0;  // how many frames were recorded before this one (0: none yet)
+};
+
+}  // namespace gpu3d
