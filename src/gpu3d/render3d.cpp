@@ -262,7 +262,6 @@ const Renderer::Texture& Renderer::texture_for(const Frame& f, uint32_t texparam
     const bool fresh = !t.name;
     if (fresh) glGenTextures(1, &t.name);
     glBindTexture(GL_TEXTURE_2D, t.name);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, decoded_.width, decoded_.height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                  decoded_.texels.data());
     if (fresh) {
@@ -548,7 +547,6 @@ void Renderer::draw(const Frame& f) {
 void Renderer::read(std::vector<uint32_t>& out) {
     out.resize(256 * 192);
     glBindFramebuffer(GL_FRAMEBUFFER, final_fbo_);
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadPixels(0, 0, 256, 192, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }

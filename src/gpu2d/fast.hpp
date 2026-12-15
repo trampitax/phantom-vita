@@ -27,7 +27,7 @@ public:
     void compose(const FrameData& d, unsigned tex3d, unsigned fbo);
 
     struct Stats {
-        uint64_t frames = 0, bgs_drawn = 0, sprites_drawn = 0, rectangles = 0;
+        uint64_t frames = 0, bgs_drawn = 0, sprites_drawn = 0, rectangles = 0, draws = 0;
         uint64_t layers_us = 0;  // the CPU drawing BGs and sprites (and their uploads)
     };
     const Stats& stats() const { return stats_; }

@@ -434,7 +434,6 @@ void Composer::upload(const FrameData& d) {
 #ifdef __vita__
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kRowTexels, kMemRows, GL_RGBA, GL_UNSIGNED_BYTE, staging_.data());
 #else
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kRowTexels, kMemRows, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, staging_.data());
 #endif
 }
@@ -506,7 +505,6 @@ void Composer::compose(const FrameData& d, unsigned tex3d) {
 void Composer::read(std::vector<uint32_t>& out) {
     out.resize(256 * 384);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadPixels(0, 0, 256, 384, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     // RGBA bytes to melonDS's 0xAARRGGBB
@@ -520,7 +518,6 @@ void Composer::read_targets(std::vector<uint8_t>& out) {
     const size_t size = 256 * 384 * 4;
     out.resize(kTargets * size);
     const unsigned fbos[kTargets] = {fbo_, obj_fbo_, objwin_fbo_, bg_fbo_[0], bg_fbo_[1], bg_fbo_[2], bg_fbo_[3]};
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
     for (int i = 0; i < kTargets; i++) {
         glBindFramebuffer(GL_FRAMEBUFFER, fbos[i]);
         glReadPixels(0, 0, 256, 384, GL_RGBA, GL_UNSIGNED_BYTE, out.data() + i * size);

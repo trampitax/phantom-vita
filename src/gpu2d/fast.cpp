@@ -88,8 +88,9 @@ void filter(int wrap) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
 }
 
+// (no glPixelStorei: rows are whole words, as GL takes them unasked, and vitaGL knows only GL_UNPACK_ROW_LENGTH: any
+// other name is an error)
 void image(int w, int h, const void* pixels) {
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 }
 
@@ -138,8 +139,10 @@ bool FastComposer::init(bool flip, const std::string& dump_prefix, std::string& 
     glBindTexture(GL_TEXTURE_2D, out3d_);
     image(256, 192, nullptr);
     filter(GL_CLAMP_TO_EDGE);
-    if (glGetError() != GL_NO_ERROR) {
-        error = "GL error while setting up the fast composition";
+    if (const GLenum code = glGetError(); code != GL_NO_ERROR) {
+        char buf[80];
+        std::snprintf(buf, sizeof buf, "GL error 0x%x while setting up the fast composition", unsigned(code));
+        error = buf;
         return false;
     }
     merge_ = m;
@@ -251,7 +254,6 @@ void FastComposer::sprites(const FrameData& d) {
     if (!changed) return;
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, obj_);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 384, GL_RGBA, GL_UNSIGNED_BYTE, obj_pixels_.data());
 }
 
@@ -339,7 +341,7 @@ void FastComposer::backgrounds(const FrameData& d, unsigned tex3d) {
             glUseProgram(p.program);
             glBindTexture(GL_TEXTURE_2D, p.texture);
             glDrawArrays(GL_TRIANGLES, GLint(p.first), GLsizei(p.count));
-            stats_.rectangles += p.count / 6;
+            stats_.rectangles += p.count / 6, stats_.draws++;
         }
     }
 }
@@ -505,7 +507,7 @@ void FastComposer::merge(const FrameData& d, unsigned fbo) {
         glUniform2fv(u_ev_, 1, p.s.ev);
         glUniform2fv(u_master_, 1, p.s.master);
         glDrawArrays(GL_TRIANGLES, GLint(p.first), GLsizei(p.count));
-        stats_.rectangles += p.count / 6;
+        stats_.rectangles += p.count / 6, stats_.draws++;
     }
     glActiveTexture(GL_TEXTURE0);
 }
@@ -523,7 +525,6 @@ void FastComposer::compose(const FrameData& d, unsigned tex3d, unsigned fbo) {
     if (!d.gpu3d) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, out3d_);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 192, GL_RGBA, GL_UNSIGNED_BYTE, d.out3d);
     }
     glActiveTexture(GL_TEXTURE0);

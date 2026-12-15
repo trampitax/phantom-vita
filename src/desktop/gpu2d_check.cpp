@@ -265,10 +265,11 @@ std::string Gpu2dCheck::report() const {
     const gpu2d::FastComposer::Stats& fs = m.composer.fast_stats();
     std::snprintf(buf, sizeof buf,
                   "  %llu frames composed the fast way, %llu the first; BGs drawn %llu, sprites %llu, rectangles a frame "
-                  "%.0f, the CPU's layers %.2f ms\n",
+                  "%.0f in %.0f draws, the CPU's layers %.2f ms\n",
                   (unsigned long long)fs.frames, (unsigned long long)m.composer.slow_frames(),
                   (unsigned long long)fs.bgs_drawn, (unsigned long long)fs.sprites_drawn,
                   double(fs.rectangles) / double(fs.frames ? fs.frames : 1),
+                  double(fs.draws) / double(fs.frames ? fs.frames : 1),
                   double(fs.layers_us) / 1000.0 / double(fs.frames ? fs.frames : 1));
     r += buf;
     if (m.f3d) {

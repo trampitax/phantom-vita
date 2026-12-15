@@ -453,10 +453,10 @@ std::string report() {
         const double ff = fs.frames ? double(fs.frames) : 1.0;
         std::snprintf(buf, sizeof buf,
                       "display: %llu frames composed the fast way, %llu the first; per fast frame: the CPU's layers "
-                      "%.2f ms, %.0f rectangles; BGs drawn %llu times, sprites %llu\n",
+                      "%.2f ms, %.0f rectangles in %.0f draws; BGs drawn %llu times, sprites %llu\n",
                       static_cast<unsigned long long>(fs.frames),
                       static_cast<unsigned long long>(g_composer.slow_frames()), fs.layers_us / ff / 1000.0,
-                      fs.rectangles / ff, static_cast<unsigned long long>(fs.bgs_drawn),
+                      fs.rectangles / ff, fs.draws / ff, static_cast<unsigned long long>(fs.bgs_drawn),
                       static_cast<unsigned long long>(fs.sprites_drawn));
         r += buf;
     }

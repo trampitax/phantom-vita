@@ -465,6 +465,11 @@ data and every pass's picture (`bench-NN-gpu2d-FFFFF.bin`); `build-desktop/bench
 the same data on the PC and prints, pass by pass, the pixels that differ. The Vita's output being deterministic, a
 fault that shows in no dumped frame (as the blue rectangle) is a timing one, not the shader's.
 
+**The fast 2D composition not used** (run 28: its programs compiled, then "GL error while setting up"). vitaGL's
+glPixelStorei knows only GL_UNPACK_ROW_LENGTH; any other name, GL_UNPACK_ALIGNMENT too, sets GL_INVALID_ENUM. The
+other uses of it came after the last glGetError, and went unseen. Removed everywhere (4 is GL's default). The run's
+numbers are the first way's again: 18.7 frames/s emulated, 1191 of 1801 shown, 63.8 ms the 2D composition.
+
 **Cg's other traps** (runs 20 to 20.1): `row` and `line` are keywords; newlib has no `%zu`; vitaGL's
 `glGetShaderInfoLog` is empty for Cg (the errors come through vitashark's log callback); one large program takes the
 compiler over 15 s and the heap the emulation needs (split into small programs, compiled before the game starts).
