@@ -2,6 +2,7 @@
 #include "probes.hpp"
 
 #include "arm7.hpp"
+#include "sleep.hpp"
 
 #include <cstdint>
 
@@ -102,6 +103,17 @@ using u8 = uint8_t;
 using u16 = uint16_t;
 using u32 = uint32_t;
 
+// (the same, and `then` after it)
+#define PROBE_THEN(part, sym, params, args, then)         \
+    extern "C" void __real_##sym params;                  \
+    extern "C" void __wrap_##sym params {                 \
+        {                                                 \
+            Scope scope(bench::part);                     \
+            __real_##sym args;                            \
+        }                                                 \
+        then;                                             \
+    }
+
 #define PROBE(part, ret, sym, params, args)               \
     extern "C" ret __real_##sym params;                   \
     extern "C" ret __wrap_##sym params {                  \
@@ -126,22 +138,28 @@ PROBE(kTimers, void, _ZN7melonDS3NDS9RunTimersEj, (melonDS::NDS* t, u32 cpu), (t
 PROBE(kDma, void, _ZN7melonDS3DMA3RunEv, (melonDS::DMA* t), (t))
 // (u64 is unsigned long on 64-bit Linux, unsigned long long on the Vita: the mangled names differ.)
 #if defined(__LP64__)
-PROBE(kSystem, void, _ZN7melonDS3NDS9RunSystemEm, (melonDS::NDS* t, unsigned long ts), (t, ts))
+PROBE_THEN(kSystem, _ZN7melonDS3NDS9RunSystemEm, (melonDS::NDS* t, unsigned long ts), (t, ts), arm7::after_system(*t))
 #else
-PROBE(kSystem, void, _ZN7melonDS3NDS9RunSystemEy, (melonDS::NDS* t, unsigned long long ts), (t, ts))
+PROBE_THEN(kSystem, _ZN7melonDS3NDS9RunSystemEy, (melonDS::NDS* t, unsigned long long ts), (t, ts), arm7::after_system(*t))
 #endif
 PROBE(kIo9, u8, _ZN7melonDS3NDS9ARM9Read8Ej, (melonDS::NDS* t, u32 a), (t, a))
 PROBE(kIo9, u16, _ZN7melonDS3NDS10ARM9Read16Ej, (melonDS::NDS* t, u32 a), (t, a))
 PROBE(kIo9, u32, _ZN7melonDS3NDS10ARM9Read32Ej, (melonDS::NDS* t, u32 a), (t, a))
-PROBE(kIo9, void, _ZN7melonDS3NDS10ARM9Write8Ejh, (melonDS::NDS* t, u32 a, u8 v), (t, a, v))
-PROBE(kIo9, void, _ZN7melonDS3NDS11ARM9Write16Ejt, (melonDS::NDS* t, u32 a, u16 v), (t, a, v))
-PROBE(kIo9, void, _ZN7melonDS3NDS11ARM9Write32Ejj, (melonDS::NDS* t, u32 a, u32 v), (t, a, v))
+PROBE_THEN(kIo9, _ZN7melonDS3NDS10ARM9Write8Ejh, (melonDS::NDS* t, u32 a, u8 v), (t, a, v),
+           arm7::after_arm9_write(*t, a))
+PROBE_THEN(kIo9, _ZN7melonDS3NDS11ARM9Write16Ejt, (melonDS::NDS* t, u32 a, u16 v), (t, a, v),
+           arm7::after_arm9_write(*t, a))
+PROBE_THEN(kIo9, _ZN7melonDS3NDS11ARM9Write32Ejj, (melonDS::NDS* t, u32 a, u32 v), (t, a, v),
+           arm7::after_arm9_write(*t, a))
 PROBE(kIo9, u8, _ZN7melonDS3NDS11ARM9IORead8Ej, (melonDS::NDS* t, u32 a), (t, a))
 PROBE(kIo9, u16, _ZN7melonDS3NDS12ARM9IORead16Ej, (melonDS::NDS* t, u32 a), (t, a))
 PROBE(kIo9, u32, _ZN7melonDS3NDS12ARM9IORead32Ej, (melonDS::NDS* t, u32 a), (t, a))
-PROBE(kIo9, void, _ZN7melonDS3NDS12ARM9IOWrite8Ejh, (melonDS::NDS* t, u32 a, u8 v), (t, a, v))
-PROBE(kIo9, void, _ZN7melonDS3NDS13ARM9IOWrite16Ejt, (melonDS::NDS* t, u32 a, u16 v), (t, a, v))
-PROBE(kIo9, void, _ZN7melonDS3NDS13ARM9IOWrite32Ejj, (melonDS::NDS* t, u32 a, u32 v), (t, a, v))
+PROBE_THEN(kIo9, _ZN7melonDS3NDS12ARM9IOWrite8Ejh, (melonDS::NDS* t, u32 a, u8 v), (t, a, v),
+           arm7::after_arm9_write(*t, a))
+PROBE_THEN(kIo9, _ZN7melonDS3NDS13ARM9IOWrite16Ejt, (melonDS::NDS* t, u32 a, u16 v), (t, a, v),
+           arm7::after_arm9_write(*t, a))
+PROBE_THEN(kIo9, _ZN7melonDS3NDS13ARM9IOWrite32Ejj, (melonDS::NDS* t, u32 a, u32 v), (t, a, v),
+           arm7::after_arm9_write(*t, a))
 
 namespace bench {
 

@@ -69,7 +69,7 @@ add_custom_command(
   VERBATIM)
 
 add_executable(ph_bench
-  src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/gpu2d/renderer.cpp
+  src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/gpu2d/renderer.cpp
   ${PH_SRC}/ph_game.cpp ${PH_SRC}/ph_hooks.cpp ${PH_SRC}/ph_pad_hooks.cpp ${PH_SRC}/ph_text.cpp
   ${PH_SRC}/ph_warp.cpp ${PH_SRC}/ph_temple.cpp ${PH_HD_FONT_SRC})
 target_include_directories(ph_bench PRIVATE src/bench src/arm7 src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)

@@ -442,6 +442,24 @@ composition 9.3 ms of GPU (63.8 before), the CPU's layers 2.3 ms a frame on the 
 draws; the whole picture about 18.6 ms, 3D and 2D. 19.1 frames/s emulated: the GPU no longer holds anything back, the
 emulation thread does (52 ms a frame: ARM9 and runtime 13.1, ARM7 12.7, scheduler 8.4, geometry 8.3, ARM9 I/O 4.1).
 
+### The ARM7, and the stops between the CPUs
+
+What the ARM7 does in this scene (counted on the PC): about 22,000 instructions a frame, 99.5 % ARM (not Thumb), over
+some 3,500 addresses, the sound driver most of it: no few hot routines to replace. On the Vita that took 12.7 ms, ~570 ns
+an instruction. It runs in slices of ~95 instructions with everything else in between, so each finds the caches cold.
+DSVita's way (its HLE of the ARM7: a sound driver of its own, 2,458 lines) was left aside for two steps that keep the
+console as it is (the sound driver, the microphone, save states):
+
+- **src/arm7/arm7.cpp** (`arm7_fast`): our interpreter in place of melonDS's. RAM reached directly, the common
+  instructions decoded in place, the rare ones by melonDS's functions. Exact: the ARM7's registers, time and memory,
+  hashed after every slice (`arm7_trace=1`), are the same as melonDS's over the walk (600 frames), the menus (1500) and
+  the start (3000); `arm7_fuzz` runs random code on both. (It found a fault in melonDS: its table has ROR for EORS
+  with LSR #16 to #31, entry 0x03A. Ours shifts.) PC: a busy slice takes 0.65 of the time.
+- **src/arm7/sleep.cpp** (`arm7_sleep`): the ARM7 is halted in ~2600 of the ~2800 stops a frame. While it is, the ARM9
+  runs to the next event or timer overflow instead of 256 cycles at a time (1024 with the geometry engine at work).
+  1172 stops a frame instead of 2806. This one moves the timing a little: one frame in 20 compared over the same three
+  scripts, 288 pictures, all the same.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).
