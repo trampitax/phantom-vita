@@ -25,6 +25,8 @@
 //   render targets so: sprites in the wrong places and screens upside down say it does); with 3, gpu2d_dumps frames,
 //   one each gpu2d_dump_every (none if 0), go to the card as composed (bench-NN-gpu2d-FFFFF.bin: tools/gpu2d_replay);
 //   gpu2d_in_place 1|0: the frame's data written straight into its texture (after glFinish), or by glTexSubImage2D.
+//   arm7_fast 1|0: the ARM7 run by src/arm7, or by melonDS's interpreter; the same result either way.
+//   arm7_trace 1 (desktop): the ARM7's state after each slice, hashed into <out>.arm7 (src/desktop/arm7_trace.hpp).
 //   gpu2d_fast 1|0: the composition made for the Vita's GPU (src/gpu2d/fast.hpp), or the first one (~65 ms of GPU a frame).
 //   gpu3d 0|1|2 (GPU step 3): 1 records each 3D frame (with gpu2d=2 the desktop draws it on the GPU and compares
 //   its 3D layer with melonDS's); 2 with gpu2d=3: the 3D drawn on the GPU (the Vita's present thread) in place of
@@ -64,6 +66,9 @@
 #include "ui.hpp"
 #ifdef PH_GPU2D_HARNESS
 #include "gpu2d_check.hpp"
+#endif
+#ifndef __vita__
+#include "arm7_trace.hpp"
 #endif
 
 #ifdef __vita__
@@ -129,6 +134,8 @@ struct Args {
     // composition checked with the 3D drawn on the GPU too
     int gpu3d = 0;
     bool gpu2d_fast = true;
+    bool arm7_fast = true;
+    bool arm7_trace = false;
     int gpu3d_options = 0;  // gpu3d::Renderer::set_options: 1 no textures, 2 no edge marking (what costs what)
 
     // One key=value setting; false if the key is unknown.
@@ -158,6 +165,8 @@ struct Args {
         else if (k == "gpu2d_in_place") gpu2d_in_place = v != 0;
         else if (k == "gpu3d") gpu3d = v;
         else if (k == "gpu2d_fast") gpu2d_fast = v != 0;
+        else if (k == "arm7_fast") arm7_fast = v != 0;
+        else if (k == "arm7_trace") arm7_trace = v != 0;
         else if (k == "gpu3d_options") gpu3d_options = v;
         else return false;
         return true;
@@ -169,9 +178,10 @@ struct Args {
         std::snprintf(buf, sizeof buf,
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
                       "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d gpu2d=%d "
-                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d\n",
+                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d arm7_fast=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
-                      sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d, gpu2d_flip, gpu2d_in_place, gpu3d, gpu3d_options, gpu2d_fast);
+                      sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d, gpu2d_flip, gpu2d_in_place, gpu3d, gpu3d_options, gpu2d_fast,
+                      arm7_fast);
         return buf;
     }
 };
@@ -553,6 +563,12 @@ void* bench_thread(void* p) {
     opt.fps_probe = a.fps_probe;
     ntr::set_render_timing(true);
     bench::probes_timing(a.timing);
+#ifndef __vita__
+    const bool trace = a.arm7_trace && arm7_trace::open((a.out.string() + ".arm7").c_str());
+    bench::probes_arm7(a.arm7_fast, trace ? arm7_trace::after : nullptr);
+#else
+    bench::probes_arm7(a.arm7_fast, nullptr);
+#endif
     gpu2d::set_record_3d(a.gpu3d >= 1);
 #ifdef PH_GPU2D_HARNESS
     gpu2d::set_mode(a.gpu2d >= 3 ? gpu2d::Mode::Gpu : a.gpu2d == 2 ? gpu2d::Mode::Frames

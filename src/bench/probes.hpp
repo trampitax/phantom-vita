@@ -2,7 +2,7 @@
 //
 // The link wraps (-Wl,--wrap, CMakeLists.txt) the melonDS functions that the runtime's scheduler and memory handlers
 // call (upstream runtime.cpp), and the wrappers time them:
-//   arm7    ARMv4::Execute<Interpreter>: the ARM7 interpreter, run in short slices
+//   arm7    ARMv4::Execute<Interpreter>: the ARM7, run in short slices (by src/arm7 in its place)
 //   gx      GPU3D::Run: the geometry engine working through the GX command FIFO
 //   timers  NDS::RunTimers
 //   dma     DMA::Run
@@ -18,10 +18,17 @@
 
 #include <cstdint>
 
+namespace melonDS {
+class ARMv4;
+}
+
 namespace bench {
 
 enum Part { kArm7, kGx, kTimers, kDma, kSystem, kIo9, kParts };
 extern const char* const kPartNames[kParts];
+
+// Who runs the ARM7: src/arm7, or melonDS's interpreter; and what to call after each of its slices (or null).
+void probes_arm7(bool ours, void (*after)(melonDS::ARMv4&));
 
 // 0: off (the wrappers only forward the call); N: time one call in N.
 void probes_timing(int sample_every);

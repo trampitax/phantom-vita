@@ -69,10 +69,10 @@ add_custom_command(
   VERBATIM)
 
 add_executable(ph_bench
-  src/bench/bench_main.cpp src/bench/probes.cpp src/gpu2d/renderer.cpp
+  src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/gpu2d/renderer.cpp
   ${PH_SRC}/ph_game.cpp ${PH_SRC}/ph_hooks.cpp ${PH_SRC}/ph_pad_hooks.cpp ${PH_SRC}/ph_text.cpp
   ${PH_SRC}/ph_warp.cpp ${PH_SRC}/ph_temple.cpp ${PH_HD_FONT_SRC})
-target_include_directories(ph_bench PRIVATE src/bench src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
+target_include_directories(ph_bench PRIVATE src/bench src/arm7 src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
 target_compile_options(ph_bench PRIVATE -O2)
 # The runtime and melonDS call each other: listed twice for linkers that search each archive once ($<LINK_GROUP:RESCAN>
 # is not offered for the Vita platform).
@@ -143,13 +143,18 @@ endif()
 if(NOT VITA)
   # The desktop harness of GPU step 2 (docs/PLAN.md): with gpu2d=2 the bench composes each frame's 2D on the GPU
   # (GLES 3.0 with no window, through EGL) and compares it with melonDS's picture.
-  target_sources(ph_bench PRIVATE src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/desktop/gl_headless.cpp src/desktop/gpu2d_check.cpp
+  target_sources(ph_bench PRIVATE src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/desktop/gl_headless.cpp src/desktop/gpu2d_check.cpp src/desktop/arm7_trace.cpp
     src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp)
   target_include_directories(ph_bench PRIVATE src/desktop)
   target_compile_definitions(ph_bench PRIVATE PH_GPU2D_HARNESS=1)
   target_link_libraries(ph_bench PRIVATE EGL GLESv2)
 
   # A frame the Vita composed (gpu2d=3 with gpu2d_dumps), composed again here and set beside it, picture by picture.
+  # The ARM7 (src/arm7) against melonDS's interpreter, over random code.
+  add_executable(arm7_fuzz src/desktop/arm7_fuzz.cpp src/arm7/arm7.cpp)
+  target_include_directories(arm7_fuzz PRIVATE src/arm7)
+  target_compile_options(arm7_fuzz PRIVATE -O2 -fwrapv)
+  target_link_libraries(arm7_fuzz PRIVATE melonds_core ntr_runtime melonds_core ntr_common)
   add_executable(gpu2d_replay src/desktop/gpu2d_replay.cpp src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/desktop/gl_headless.cpp)
   target_include_directories(gpu2d_replay PRIVATE src/gpu2d src/desktop)
   target_link_libraries(gpu2d_replay PRIVATE EGL GLESv2)

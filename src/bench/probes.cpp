@@ -1,6 +1,8 @@
 // The probes: link-time wrappers around melonDS functions, each timing its part (see probes.hpp).
 #include "probes.hpp"
 
+#include "arm7.hpp"
+
 #include <cstdint>
 
 #ifdef __vita__
@@ -107,7 +109,18 @@ using u32 = uint32_t;
         return __real_##sym args;                         \
     }
 
-PROBE(kArm7, void, _ZN7melonDS5ARMv47ExecuteILNS_14CPUExecuteModeE0EEEvv, (melonDS::ARMv4* t), (t))
+// (the ARM7's run by src/arm7, or by melonDS's interpreter: probes_arm7)
+bool g_arm7_ours = true;
+void (*g_arm7_after)(melonDS::ARMv4&) = nullptr;
+extern "C" void __real__ZN7melonDS5ARMv47ExecuteILNS_14CPUExecuteModeE0EEEvv(melonDS::ARMv4* t);
+extern "C" void __wrap__ZN7melonDS5ARMv47ExecuteILNS_14CPUExecuteModeE0EEEvv(melonDS::ARMv4* t) {
+    {
+        Scope scope(bench::kArm7);
+        if (g_arm7_ours) arm7::execute(*t);
+        else __real__ZN7melonDS5ARMv47ExecuteILNS_14CPUExecuteModeE0EEEvv(t);
+    }
+    if (g_arm7_after) g_arm7_after(*t);
+}
 PROBE(kGx, void, _ZN7melonDS5GPU3D3RunEv, (melonDS::GPU3D* t), (t))
 PROBE(kTimers, void, _ZN7melonDS3NDS9RunTimersEj, (melonDS::NDS* t, u32 cpu), (t, cpu))
 PROBE(kDma, void, _ZN7melonDS3DMA3RunEv, (melonDS::DMA* t), (t))
@@ -131,6 +144,11 @@ PROBE(kIo9, void, _ZN7melonDS3NDS13ARM9IOWrite16Ejt, (melonDS::NDS* t, u32 a, u1
 PROBE(kIo9, void, _ZN7melonDS3NDS13ARM9IOWrite32Ejj, (melonDS::NDS* t, u32 a, u32 v), (t, a, v))
 
 namespace bench {
+
+void probes_arm7(bool ours, void (*after)(melonDS::ARMv4&)) {
+    g_arm7_ours = ours;
+    g_arm7_after = after;
+}
 
 void probes_timing(int sample_every) {
     g_every = sample_every > 0 ? uint32_t(sample_every) : 0;
