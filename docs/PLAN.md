@@ -562,6 +562,11 @@ start (3000), and the ARM7's over 300 frames of the walk, are the same as the bi
 that part, and noisy: it has large caches and renames memory); the ARM code of the functions used most is about as long
 as before, with far fewer loads and stores on the way through. What it gives on the Vita is for run 36 to say.
 
+**On the Vita (runs 36, 37).** 37.6 frames/s (run 35: 35.3), 26.6 ms a frame in place of 28.3; 38 to 41 was expected. Timed,
+"ARM9+runtime" went from 10.6 to 8.9 ms a frame (run 31 to 37), the other parts as they were. Refreshes still go by threes: one of
+53.9 ms, where the game draws, and two of 13.4; 80.7 ms against the 50.2 of full speed. Parts of the long one, timed (61.3 ms):
+ARM9 21, geometry 12.3, scheduler 11.3 (with what it calls), ARM7 8.9, 2D recording 3.5, ARM9 I/O 2.1.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).
@@ -600,7 +605,8 @@ out of `fast.h`'s accesses (the runtime's own copy with memcpy, which is why ear
 PC could not show it. Fix (`src/arm9/memory.cpp`): the console's pointers to its memories are moved to multiples of 64 as
 soon as it is made, within the same arrays (the last part over the DSi's, unused). Both names of the constructor (C1, C2) have
 to be wrapped: the Vita's runtime calls C1. The log says "the DS's memories at multiples of 64", and the bench does not start
-without it. The same gx, spu and arm7 traces on the PC; not yet run on the Vita.
+without it. The same gx, spu and arm7 traces on the PC; runs 36 and 37 ended
+well on the Vita.
 
 **How these were found:** config 22 (`gpu2d_dumps`, `gpu2d_dump_every`) writes frames as the Vita composed them,
 data and every pass's picture (`bench-NN-gpu2d-FFFFF.bin`); `build-desktop/bench/gpu2d_replay FILE.bin` composes
