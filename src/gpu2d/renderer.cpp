@@ -3,6 +3,7 @@
 
 #include <cstring>
 #include <chrono>
+#include <cstdio>
 #include <memory>
 #include <thread>
 
@@ -30,33 +31,73 @@ bool g_data_ready = false; // g_data[g_data_back] holds the frame being finished
 // What changes at most once a frame, as melonDS's OpenGL renderer takes it: the VRAM banks mapped to each region,
 // flattened (MakeVRAMFlat_*Coherent rebuilds what changed since the last call), then copied. Taken when VBlank starts:
 // what the frame's lines were drawn with (a game changes them during VBlank, for the next frame).
+// The flattened VRAM regions a FrameData holds, each copied into it only when it changed since that FrameData last
+// had it: the sink hands out a few FrameData in turn (present_gl.cpp: three), so each remembers the version of each
+// region it holds. (Copying all of them every frame, 1.1 MiB, cost the emulation thread a few ms.)
+enum Region { kBgA, kBgB, kObjA, kObjB, kBgExtA, kBgExtB, kObjExtA, kObjExtB, kRegions };
+uint32_t g_region_version[kRegions] = {1, 1, 1, 1, 1, 1, 1, 1};
+struct Held {
+    const FrameData* d = nullptr;
+    uint32_t version[kRegions] = {};
+};
+Held g_held[4];
+int g_held_next = 0;
+
+Held& held(const FrameData& d) {
+    for (Held& h : g_held)
+        if (h.d == &d) return h;
+    Held& h = g_held[g_held_next++ % 4];
+    h = Held{};
+    h.d = &d;
+    return h;
+}
+
 void take(melonDS::GPU& gpu, FrameData& d) {
+    bool changed[kRegions];
     auto abg = gpu.VRAMDirty_ABG.DeriveState(gpu.VRAMMap_ABG, gpu);
-    gpu.MakeVRAMFlat_ABGCoherent(abg);
+    changed[kBgA] = gpu.MakeVRAMFlat_ABGCoherent(abg);
     auto bbg = gpu.VRAMDirty_BBG.DeriveState(gpu.VRAMMap_BBG, gpu);
-    gpu.MakeVRAMFlat_BBGCoherent(bbg);
+    changed[kBgB] = gpu.MakeVRAMFlat_BBGCoherent(bbg);
     auto aobj = gpu.VRAMDirty_AOBJ.DeriveState(gpu.VRAMMap_AOBJ, gpu);
-    gpu.MakeVRAMFlat_AOBJCoherent(aobj);
+    changed[kObjA] = gpu.MakeVRAMFlat_AOBJCoherent(aobj);
     auto bobj = gpu.VRAMDirty_BOBJ.DeriveState(gpu.VRAMMap_BOBJ, gpu);
-    gpu.MakeVRAMFlat_BOBJCoherent(bobj);
+    changed[kObjB] = gpu.MakeVRAMFlat_BOBJCoherent(bobj);
     auto abgx = gpu.VRAMDirty_ABGExtPal.DeriveState(gpu.VRAMMap_ABGExtPal, gpu);
-    gpu.MakeVRAMFlat_ABGExtPalCoherent(abgx);
+    changed[kBgExtA] = gpu.MakeVRAMFlat_ABGExtPalCoherent(abgx);
     auto bbgx = gpu.VRAMDirty_BBGExtPal.DeriveState(gpu.VRAMMap_BBGExtPal, gpu);
-    gpu.MakeVRAMFlat_BBGExtPalCoherent(bbgx);
+    changed[kBgExtB] = gpu.MakeVRAMFlat_BBGExtPalCoherent(bbgx);
     auto aobjx = gpu.VRAMDirty_AOBJExtPal.DeriveState(&gpu.VRAMMap_AOBJExtPal, gpu);
-    gpu.MakeVRAMFlat_AOBJExtPalCoherent(aobjx);
+    changed[kObjExtA] = gpu.MakeVRAMFlat_AOBJExtPalCoherent(aobjx);
     auto bobjx = gpu.VRAMDirty_BOBJExtPal.DeriveState(&gpu.VRAMMap_BOBJExtPal, gpu);
-    gpu.MakeVRAMFlat_BOBJExtPalCoherent(bobjx);
+    changed[kObjExtB] = gpu.MakeVRAMFlat_BOBJExtPalCoherent(bobjx);
     std::memcpy(d.palette, gpu.Palette, sizeof d.palette);
     std::memcpy(d.oam, gpu.OAM, sizeof d.oam);
-    std::memcpy(d.bg_a, gpu.VRAMFlat_ABG, sizeof d.bg_a);
-    std::memcpy(d.bg_b, gpu.VRAMFlat_BBG, sizeof d.bg_b);
-    std::memcpy(d.obj_a, gpu.VRAMFlat_AOBJ, sizeof d.obj_a);
-    std::memcpy(d.obj_b, gpu.VRAMFlat_BOBJ, sizeof d.obj_b);
-    std::memcpy(d.bg_ext_a, gpu.VRAMFlat_ABGExtPal, sizeof d.bg_ext_a);
-    std::memcpy(d.bg_ext_b, gpu.VRAMFlat_BBGExtPal, sizeof d.bg_ext_b);
-    std::memcpy(d.obj_ext_a, gpu.VRAMFlat_AOBJExtPal, sizeof d.obj_ext_a);
-    std::memcpy(d.obj_ext_b, gpu.VRAMFlat_BOBJExtPal, sizeof d.obj_ext_b);
+
+    struct Copy {
+        void* dst;
+        const void* src;
+        size_t size;
+    };
+    const Copy copies[kRegions] = {
+        {d.bg_a, gpu.VRAMFlat_ABG, sizeof d.bg_a},
+        {d.bg_b, gpu.VRAMFlat_BBG, sizeof d.bg_b},
+        {d.obj_a, gpu.VRAMFlat_AOBJ, sizeof d.obj_a},
+        {d.obj_b, gpu.VRAMFlat_BOBJ, sizeof d.obj_b},
+        {d.bg_ext_a, gpu.VRAMFlat_ABGExtPal, sizeof d.bg_ext_a},
+        {d.bg_ext_b, gpu.VRAMFlat_BBGExtPal, sizeof d.bg_ext_b},
+        {d.obj_ext_a, gpu.VRAMFlat_AOBJExtPal, sizeof d.obj_ext_a},
+        {d.obj_ext_b, gpu.VRAMFlat_BOBJExtPal, sizeof d.obj_ext_b},
+    };
+    // (only ours reads the dirty state in Mode::Gpu; with melonDS's software 2D drawing too, it takes it first)
+    const bool always = g_mode != Mode::Gpu;
+    Held& h = held(d);
+    for (int r = 0; r < kRegions; r++) {
+        if (changed[r] || always) g_region_version[r]++;
+        if (h.version[r] == g_region_version[r]) continue;
+        std::memcpy(copies[r].dst, copies[r].src, copies[r].size);
+        h.version[r] = g_region_version[r];
+        g_stats.region_copies++;
+    }
 }
 
 void record(EngineLine& l, const melonDS::GPU2D& u, uint16_t master_brightness) {
@@ -230,8 +271,10 @@ private:
         d.lines = g_frames[g_back];
         std::memcpy(d.lines.obj_a, g_obj[0], sizeof d.lines.obj_a);
         std::memcpy(d.lines.obj_b, g_obj[1], sizeof d.lines.obj_b);
+        const auto t0 = std::chrono::steady_clock::now();
         take(GPU, d);
         read_3d(d.out3d);
+        g_stats.fill_us += us_since(t0);
     }
 
     // The 3D picture the frame's lines were drawn with, whole. By VBlank melonDS has finished it

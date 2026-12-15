@@ -40,6 +40,9 @@ struct Stats {
     // The emulation thread waiting for the 3D thread, in all (µs): melonDS's own wait at VCOUNT 192
     // (Finish3DRendering), and read_3d's for the thread to be idle at VBlank (Mode::Gpu, threaded).
     uint64_t wait_finish_us = 0, wait_idle_us = 0;
+    // Taking the frame's data at VBlank (VRAM, palettes, OAM, the 3D; µs in all), and how many VRAM regions it
+    // copied (of 8 a frame: only those changed since that FrameData last had them).
+    uint64_t fill_us = 0, region_copies = 0;
 };
 Stats stats();
 

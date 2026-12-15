@@ -542,6 +542,16 @@ void* bench_thread(void* p) {
 #ifdef PH_GPU2D_HARNESS
     gpu2d::set_mode(a.gpu2d >= 3 ? gpu2d::Mode::Gpu : a.gpu2d == 2 ? gpu2d::Mode::Frames
                     : a.gpu2d == 1 ? gpu2d::Mode::Record : gpu2d::Mode::Off);
+    if (a.gpu2d >= 3) {
+        // (no present thread here: three FrameData taken in turn, as the Vita's present_gl.cpp hands them out, so
+        // the emulation thread does the same work as on the Vita)
+        static gpu2d::FrameData* slots[3] = {new gpu2d::FrameData(), new gpu2d::FrameData(), new gpu2d::FrameData()};
+        static int next = 0;
+        gpu2d::Sink sink;
+        sink.acquire = [](void*) { return slots[next]; };
+        sink.publish = [](void*) { next = (next + 1) % 3; };
+        gpu2d::set_sink(sink);
+    }
 #else
     gpu2d::set_mode(a.gpu2d >= 3 ? gpu2d::Mode::Gpu : a.gpu2d >= 1 ? gpu2d::Mode::Record : gpu2d::Mode::Off);
 #endif
@@ -570,6 +580,9 @@ void* bench_thread(void* p) {
         const double n = double(g.frames ? g.frames : 1);
         std::snprintf(line, sizeof line, "gpu2d: waiting for the 3D thread, ms a frame: at VCOUNT 192 %.2f, at VBlank %.2f\n",
                       g.wait_finish_us / n / 1000.0, g.wait_idle_us / n / 1000.0);
+        report += line;
+        std::snprintf(line, sizeof line, "gpu2d: taking the frame's data, ms a frame: %.2f (VRAM regions copied: %.2f of 8)\n",
+                      g.fill_us / n / 1000.0, double(g.region_copies) / n);
         report += line;
         report += host.check_report();
     }
