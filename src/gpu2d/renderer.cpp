@@ -2,6 +2,7 @@
 #include "renderer.hpp"
 
 #include <cstring>
+#include <chrono>
 #include <memory>
 #include <thread>
 
@@ -117,6 +118,10 @@ struct RenderingTag {
 template struct Expose<ColorBufferTag, &melonDS::SoftRenderer3D::ColorBuffer>;
 template struct Expose<RenderingTag, &melonDS::SoftRenderer3D::RenderThreadRendering>;
 
+uint64_t us_since(std::chrono::steady_clock::time_point t0) {
+    return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
+}
+
 class Soft : public melonDS::SoftRenderer {
 public:
     using melonDS::SoftRenderer::SoftRenderer;
@@ -165,7 +170,11 @@ public:
     }
 
     void Start3DRendering() override { soft_->Start3DRendering(); }
-    void Finish3DRendering() override { soft_->Finish3DRendering(); }
+    void Finish3DRendering() override {
+        const auto t0 = std::chrono::steady_clock::now();
+        soft_->Finish3DRendering();
+        g_stats.wait_finish_us += us_since(t0);
+    }
     void Restart3DRendering() override { soft_->Restart3DRendering(); }
 
     // The start of VBlank (VCOUNT 192): the frame's lines are drawn; Mode::Frames and Mode::Gpu take what they were
@@ -244,7 +253,9 @@ private:
         auto* soft3d = dynamic_cast<melonDS::SoftRenderer3D*>(&r);
         if (g_mode == Mode::Gpu && soft3d && soft3d->IsThreaded()) {
             const std::atomic_bool& rendering = soft3d->*member(RenderingTag{});
+            const auto t0 = std::chrono::steady_clock::now();
             while (rendering.load()) std::this_thread::yield();
+            g_stats.wait_idle_us += us_since(t0);
             soft3d->SetupRenderThread();
             if (!out) return;
             const melonDS::GPU3D& g3d = GPU.GPU3D;

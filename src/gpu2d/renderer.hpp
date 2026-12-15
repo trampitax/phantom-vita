@@ -37,6 +37,9 @@ struct Stats {
     uint64_t frames = 0;         // frames finished
     uint64_t whole_frames = 0;   // of them with all 192 lines recorded
     uint64_t lines = 0;          // lines recorded
+    // The emulation thread waiting for the 3D thread, in all (µs): melonDS's own wait at VCOUNT 192
+    // (Finish3DRendering), and read_3d's for the thread to be idle at VBlank (Mode::Gpu, threaded).
+    uint64_t wait_finish_us = 0, wait_idle_us = 0;
 };
 Stats stats();
 
