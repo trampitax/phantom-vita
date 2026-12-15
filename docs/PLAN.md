@@ -417,6 +417,9 @@ other; no integers in the shaders; `discard` only for polygons whose texture nee
 vertices' depth (1 - near / w) rather than a depth written by the fragment; the ID pass a small program of its own.
 On the desktop the picture is as close to melonDS's as before (57.8% of pixels the same in the walk, 61.2% in
 bench/menus.txt). Next, the same for the 2D composition.
+Run 25.2: black screens. The console's compiler gave "fatal internal error" on the final pass with edge marking alone
+(the other ten programs compiled, ~0.3 s each), and one program failing left no picture at all. Written without
+branches since; and if it fails again, edge marking without the blend, or none (the log says which).
 
 ## Faults seen on the Vita, and what ended them
 

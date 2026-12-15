@@ -183,11 +183,20 @@ bool Renderer::init(bool flip) {
                                          error_, notes_);
         if (!id_programs_[textured]) return false;
     }
-    for (int edges = 0; edges < 2; edges++) {
-        final_programs_[edges] =
-            program(Pass::Final, edges ? "final-edges" : "final",
-                    flip_define + (edges ? "#define EDGES 1\n" : "#define EDGES 0\n"), dump_prefix_, error_, notes_);
-        if (!final_programs_[edges]) return false;
+    // the final pass, without edge marking and with; should the compiler refuse that, simpler, or not at all (a picture
+    // without outlines, rather than none)
+    auto final_program = [&](const char* name, const char* edges) {
+        return program(Pass::Final, name, flip_define + "#define EDGES " + edges + "\n", dump_prefix_, error_, notes_);
+    };
+    final_programs_[0] = final_program("final", "0");
+    if (!final_programs_[0]) return false;
+    final_programs_[1] = final_program("final-edges", "2");
+    if (!final_programs_[1]) {
+        notes_ += "gpu3d: program final-edges failed: edge marking without anti-aliasing's blend\n";
+        final_programs_[1] = final_program("final-edges-simple", "1");
+        if (!final_programs_[1]) notes_ += "gpu3d: program final-edges-simple failed: no edge marking\n";
+        error_.clear();
+        while (glGetError() != GL_NO_ERROR) {}  // (what the refused programs left: not the set-up's)
     }
 
     // the polygons' picture, with depth and stencil
@@ -227,7 +236,10 @@ void Renderer::shutdown() {
                 p = Program{};
             }
     for (unsigned& p : id_programs_) glDeleteProgram(p), p = 0;
-    for (unsigned& p : final_programs_) glDeleteProgram(p), p = 0;
+    for (unsigned& p : final_programs_) {
+        if (p) glDeleteProgram(p);
+        p = 0;
+    }
     fbo_ = depth_ = color_ = id_fbo_ = id_depth_ = id_ = final_ = final_fbo_ = 0;
 }
 
@@ -483,7 +495,7 @@ void Renderer::draw(const Frame& f) {
     const uint32_t clear_bits = uint32_t(clear_depth * 16777215.0f);
     const float clear_texel[4] = {float(clear_id), float(clear_bits >> 16), float((clear_bits >> 8) & 0xFF),
                                   float(clear_bits & 0xFF)};
-    const bool edges = dispcnt & (1 << 5);
+    const bool edges = (dispcnt & (1 << 5)) && final_programs_[1];
     if (edges) {
         glBindFramebuffer(GL_FRAMEBUFFER, id_fbo_);
         glClearColor((clear_texel[0] + 0.25f) / 255.0f, (clear_texel[1] + 0.25f) / 255.0f,
@@ -516,7 +528,8 @@ void Renderer::draw(const Frame& f) {
         glUniform3fv(glGetUniformLocation(final_program, "u_edge"), 8, edge);
         glUniform4f(glGetUniformLocation(final_program, "u_clear"), clear_texel[0], clear_texel[1], clear_texel[2],
                     clear_texel[3]);
-        glUniform1f(glGetUniformLocation(final_program, "u_aa"), (dispcnt & (1 << 4)) ? 1.0f : 0.0f);
+        const GLint aa = glGetUniformLocation(final_program, "u_aa");  // (only where it is blended)
+        if (aa >= 0) glUniform1f(aa, (dispcnt & (1 << 4)) ? 1.0f : 0.0f);
     }
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, color_);

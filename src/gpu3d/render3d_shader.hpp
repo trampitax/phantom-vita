@@ -16,6 +16,7 @@ precision highp int;
 precision highp sampler2D;
 #define I(x) int(x)
 #define TEX2D(t, uv) texture(t, uv)
+#define MIX(a, b, k) mix(a, b, k)
 uniform sampler2D u_tex;    // the polygons' texture: 6-bit channels and 5-bit alpha, as bytes
 uniform sampler2D u_color;  // the final pass: the polygons' picture, and their IDs and depths
 uniform sampler2D u_id;
@@ -24,6 +25,7 @@ uniform sampler2D u_id;
 inline constexpr const char* kCgPrelude = R"(
 #define I(x) ((int)(x))
 #define TEX2D(t, uv) tex2D(t, uv)
+#define MIX(a, b, k) lerp(a, b, k)
 #define vec2 float2
 #define vec3 float3
 #define vec4 float4
@@ -76,12 +78,14 @@ vec4 id_pixel(float id, float depth) {
 }
 )";
 
-// The final pass: SoftRenderer3D::ScanlineFinalPass's edge marking (EDGES 1). A pixel an opaque polygon drew, next to
-// one (left, right, above, below) of another polygon ID that is further away, takes the edge colour of its ID's
-// group; outside the picture, the clear ID and depth. With anti-aliasing melonDS gives a marked edge half coverage
-// (0x10) and blends it with the pixel under it, 17 parts to 15 (the colour only if that pixel has alpha): here, with
-// the further neighbour. Out goes the pixel in melonDS's colour buffer's format (r, g, b 6 bits, alpha 5 bits, as
-// bytes), as the 2D composition reads it.
+// The final pass: SoftRenderer3D::ScanlineFinalPass's edge marking (EDGES 1 or 2). A pixel an opaque polygon drew,
+// next to one (left, right, above, below) of another polygon ID that is further away, takes the edge colour of its
+// ID's group; outside the picture, the clear ID and depth. With anti-aliasing melonDS gives a marked edge half
+// coverage (0x10) and blends it with the pixel under it, 17 parts to 15 (the colour only if that pixel has alpha):
+// here, with the further neighbour (EDGES 2 only). Out goes the pixel in melonDS's colour buffer's format (r, g, b 6
+// bits, alpha 5 bits, as bytes), as the 2D composition reads it.
+// (No branches: written with them, the console's compiler gave up with "fatal internal error", run 25.2. Conditions
+// are 0 or 1, through step().)
 inline constexpr const char* kFinalBody = R"(
 vec4 out_pixel(vec3 c, float a) { return (vec4(c, a) + 0.25) / 255.0; }
 
@@ -92,8 +96,10 @@ uniform float u_aa;
 
 vec4 id_at(vec2 uv) { return floor(TEX2D(u_id, uv) * 255.0 + 0.5); }
 float depth_of(vec4 i) { return i.y * 65536.0 + i.z * 256.0 + i.w; }
-float id_of(vec4 i) { return i.x > 63.5 ? i.x - 64.0 : i.x; }
-bool edge_to(vec4 n, float id, float z) { return abs(id_of(n) - id) > 0.5 && z < depth_of(n); }
+float edge_to(vec4 n, float id, float z) {
+    float nid = n.x - 64.0 * step(63.5, n.x);
+    return step(0.5, abs(nid - id)) * step(z + 0.5, depth_of(n));
+}
 #endif
 
 // uv: the pixel; lr, ud: its neighbours (left and right; the line before and after); pix: its place, in pixels
@@ -103,29 +109,26 @@ vec4 final_pixel(vec2 uv, vec4 lr, vec4 ud, vec2 pix) {
     float a = floor(p.w * 31.0 + 0.5);
 #if EDGES
     vec4 me = id_at(uv);
-    vec4 l = id_at(lr.xy), r = id_at(lr.zw), u = id_at(ud.xy), d = id_at(ud.zw);
-    if (me.x > 63.5) {
-        if (pix.x < 1.0) l = u_clear;
-        if (pix.x > 255.0) r = u_clear;
-        if (pix.y < 1.0) u = u_clear;
-        if (pix.y > 191.0) d = u_clear;
-        float id = me.x - 64.0, z = depth_of(me);
-        vec2 under = uv;
-        bool edge = false;
-        if (edge_to(d, id, z)) { edge = true; under = ud.zw; }
-        if (edge_to(u, id, z)) { edge = true; under = ud.xy; }
-        if (edge_to(r, id, z)) { edge = true; under = lr.zw; }
-        if (edge_to(l, id, z)) { edge = true; under = lr.xy; }
-        if (edge) {
-            c = u_edge[I(floor(id / 8.0))];
-            if (u_aa > 0.5) {
-                vec4 b = TEX2D(u_color, under);
-                float ba = floor(b.w * 31.0 + 0.5);
-                if (ba > 0.5) c = floor((c * 17.0 + floor(b.xyz * 255.0 + 0.5) * 15.0) / 32.0);
-                a = floor((a * 17.0 + ba * 15.0) / 32.0);
-            }
-        }
-    }
+    vec4 n0 = MIX(id_at(lr.xy), u_clear, step(pix.x, 1.0));
+    vec4 n1 = MIX(id_at(lr.zw), u_clear, step(255.0, pix.x));
+    vec4 n2 = MIX(id_at(ud.xy), u_clear, step(pix.y, 1.0));
+    vec4 n3 = MIX(id_at(ud.zw), u_clear, step(191.0, pix.y));
+    float id = max(me.x - 64.0, 0.0);
+    float z = depth_of(me);
+    float e0 = edge_to(n0, id, z), e1 = edge_to(n1, id, z), e2 = edge_to(n2, id, z), e3 = edge_to(n3, id, z);
+    float marked = step(63.5, me.x) * max(max(e0, e1), max(e2, e3));
+    vec3 ec = u_edge[I(floor(id / 8.0))];
+    float ea = a;
+#if EDGES == 2
+    vec2 under = MIX(MIX(MIX(MIX(uv, ud.zw, e3), ud.xy, e2), lr.zw, e1), lr.xy, e0);
+    vec4 b = TEX2D(u_color, under);
+    float ba = floor(b.w * 31.0 + 0.5);
+    vec3 half_c = floor((ec * 17.0 + floor(b.xyz * 255.0 + 0.5) * 15.0) / 32.0);
+    ec = MIX(ec, half_c, step(0.5, ba) * u_aa);
+    ea = MIX(a, floor((a * 17.0 + ba * 15.0) / 32.0), u_aa);
+#endif
+    c = MIX(c, ec, marked);
+    a = MIX(a, ea, marked);
 #endif
     return out_pixel(c, a);
 }
