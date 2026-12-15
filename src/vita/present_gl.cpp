@@ -44,6 +44,8 @@ gpu3d::Frame g_frames3d[3];
 gpu3d::Renderer g_r3d;
 bool g_r3d_ok = false;
 uint64_t g_r3d_us = 0;
+unsigned g_r3d_options = 0;
+uint64_t g_profiled = 0, g_compose_gpu_us = 0;  // one frame in 16 timed with the GPU's time (glFinish)
 int g_top_engine = 0;  // which engine's lines go on the top screen (POWCNT1's swap bit, as line 0 had it)
 uint64_t g_compose_us = 0;
 int g_dumps_left = 0, g_dump_every = 300;
@@ -233,6 +235,7 @@ bool init_gl() {
             const uint64_t t3 = now_us();
             g_r3d.set_source_dump("ux0:data/phantom-vita/gpu3d-");
             g_r3d_ok = g_r3d.init(g_flip, g_in_place);
+            g_r3d.set_options(g_r3d_options);
             std::fputs(g_r3d.notes().c_str(), stderr);
             if (g_r3d_ok) std::fprintf(stderr, "present: 3D on the GPU ready (%.1f s)\n", (now_us() - t3) / 1e6);
             else std::fprintf(stderr, "present: 3D on the GPU failed: %s\n", g_r3d.error().c_str());
@@ -284,13 +287,21 @@ int thread_main(SceSize, void*) {
             const gpu2d::FrameData& d = *g_data[g_read];
             if (g_composer_ok) {
                 unsigned tex3d = 0;
+                const bool profile = g_gpu3d && g_presents % 16 == 0;
                 if (g_gpu3d && d.gpu3d) {
+                    g_r3d.set_profile(profile);
                     const uint64_t t3 = now_us();
                     g_r3d.draw(g_frames3d[g_read]);
                     tex3d = g_r3d.texture();
                     g_r3d_us += now_us() - t3;
                 }
+                const uint64_t tc = now_us();
                 g_composer.compose(d, tex3d);
+                if (profile) {
+                    glFinish();
+                    g_compose_gpu_us += now_us() - tc;
+                    g_profiled++;
+                }
                 if (g_dumps_left > 0 && g_dump_every > 0 && d.frame % uint64_t(g_dump_every) == 0) {
                     g_dumps_left--;
                     dump_frame(d);
@@ -364,9 +375,11 @@ void sink_publish(void*) {
 
 }  // namespace
 
-void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool in_place, bool gpu3d) {
+void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool in_place, bool gpu3d,
+                 unsigned gpu3d_options) {
     g_in_place = in_place;
     g_gpu3d = gpu3d;
+    g_r3d_options = gpu3d_options;
     g_compose = true;
     g_flip = flip;
     g_dumps_left = dumps;
@@ -440,6 +453,14 @@ std::string report() {
                       "draws, submitting %.2f ms; texture VRAM uploaded %llu times\n",
                       static_cast<unsigned long long>(s3.frames), s3.polygons / f3, s3.draws / f3,
                       g_r3d_us / f3 / 1000.0, static_cast<unsigned long long>(s3.vram_uploads));
+        r += buf;
+        const double p = s3.profiled ? double(s3.profiled) : 1.0;
+        std::snprintf(buf, sizeof buf,
+                      "display: one frame in 16 timed to the GPU's end (glFinish), ms: 3D upload %.2f, polygons %.2f, "
+                      "IDs %.2f, final %.2f; 2D composition %.2f (%llu frames)\n",
+                      s3.upload_us / p / 1000.0, s3.polygons_us / p / 1000.0, s3.ids_us / p / 1000.0,
+                      s3.final_us / p / 1000.0, g_profiled ? g_compose_gpu_us / double(g_profiled) / 1000.0 : 0.0,
+                      static_cast<unsigned long long>(g_profiled));
         r += buf;
     }
     return r;

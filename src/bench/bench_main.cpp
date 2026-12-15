@@ -28,6 +28,7 @@
 //   gpu3d 0|1|2 (GPU step 3): 1 records each 3D frame (with gpu2d=2 the desktop draws it on the GPU and compares
 //   its 3D layer with melonDS's); 2 with gpu2d=3: the 3D drawn on the GPU (the Vita's present thread) in place of
 //   melonDS's software 3D; 2 with gpu2d=2: the desktop's composition checked with the 3D drawn on the GPU too.
+//   gpu3d_options 0: to see what the 3D's GPU time goes to: 1 untextured, 2 no edge marking, 3 both.
 //
 // On the Vita the paths are fixed, under ux0:data/phantom-vita/: rom.nds, bench.state (optional), bench.txt (optional
 // script), azee.sav (optional) and bench.cfg (optional). Each run writes bench-NN-result.txt (summary, with the
@@ -126,6 +127,7 @@ struct Args {
     // drawn on the GPU (the Vita's present thread) in place of melonDS's software 3D; with gpu2d=2 (desktop): the
     // composition checked with the 3D drawn on the GPU too
     int gpu3d = 0;
+    int gpu3d_options = 0;  // gpu3d::Renderer::set_options: 1 no textures, 2 no edge marking (what costs what)
 
     // One key=value setting; false if the key is unknown.
     bool set(const std::string& kv) {
@@ -153,6 +155,7 @@ struct Args {
         else if (k == "gpu2d_flip") gpu2d_flip = v != 0;
         else if (k == "gpu2d_in_place") gpu2d_in_place = v != 0;
         else if (k == "gpu3d") gpu3d = v;
+        else if (k == "gpu3d_options") gpu3d_options = v;
         else return false;
         return true;
     }
@@ -163,9 +166,9 @@ struct Args {
         std::snprintf(buf, sizeof buf,
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
                       "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d gpu2d=%d "
-                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d\n",
+                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
-                      sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d, gpu2d_flip, gpu2d_in_place, gpu3d);
+                      sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d, gpu2d_flip, gpu2d_in_place, gpu3d, gpu3d_options);
         return buf;
     }
 };
@@ -663,7 +666,7 @@ int main(int argc, char** argv) {
         // gpu2d_dump_every is set, as each costs the run a moment)
         present::set_compose(a.gpu2d_flip, a.gpu2d_dump_every > 0 ? a.gpu2d_dumps : 0,
                              a.gpu2d_dump_every > 0 ? a.gpu2d_dump_every : 300, run_file("gpu2d").string(),
-                             a.gpu2d_in_place, a.gpu3d >= 2);
+                             a.gpu2d_in_place, a.gpu3d >= 2, unsigned(a.gpu3d_options));
     }
     ui::init(a.gpu_display);
     std::snprintf(name, sizeof name, "Run %02d", run);

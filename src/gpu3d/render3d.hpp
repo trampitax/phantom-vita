@@ -37,8 +37,17 @@ public:
 
     struct Stats {
         uint64_t frames = 0, polygons = 0, draws = 0, vram_uploads = 0;
+        // frames profiled (set_profile), and their time in each part (µs, the GPU's included: glFinish after each)
+        uint64_t profiled = 0, upload_us = 0, polygons_us = 0, ids_us = 0, final_us = 0;
     };
     const Stats& stats() const { return stats_; }
+
+    // The next draw timed part by part (a glFinish after each: slower).
+    void set_profile(bool on) { profile_ = on; }
+    // To see what costs what: kNoTextures draws every polygon untextured, kNoEdges skips edge marking (and the ID
+    // pass it needs).
+    enum : unsigned { kNoTextures = 1, kNoEdges = 2 };
+    void set_options(unsigned options) { options_ = options; }
 
     struct Vertex {
         float x, y, z, w;  // clip space
@@ -62,6 +71,8 @@ private:
     std::vector<uint8_t> staging_;
     std::vector<Vertex> verts_;
     Stats stats_;
+    bool profile_ = false;
+    unsigned options_ = 0;
 };
 
 }  // namespace gpu3d

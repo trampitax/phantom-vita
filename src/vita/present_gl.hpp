@@ -22,8 +22,9 @@ namespace present {
 // in_place: the frame's data written straight into the texture (after glFinish), else by glTexSubImage2D.
 // gpu3d (GPU step 3): the 3D drawn on the GPU too (gpu3d::Renderer), from each frame's recorded 3D (gpu2d::set_gpu_3d:
 // this sets it), in place of melonDS's software 3D.
+// gpu3d_options: gpu3d::Renderer::set_options (to see what costs what).
 void set_compose(bool flip, int dumps = 0, int every = 300, std::string dump_prefix = {}, bool in_place = true,
-                 bool gpu3d = false);
+                 bool gpu3d = false, unsigned gpu3d_options = 0);
 
 // Starts vitaGL and the present thread. `panel` is 960x544 RGBA (0xAABBGGRR), uploaded again whenever `panel_dirty`
 // is set. False if vitaGL did not start (the reason is in the log); nothing else is then usable.

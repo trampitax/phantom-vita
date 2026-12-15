@@ -265,7 +265,22 @@ void Renderer::upload(const Frame& f) {
 
 void Renderer::draw(const Frame& f) {
     stats_.frames++;
+    const bool profile = profile_;
+    profile_ = false;
+    auto t = std::chrono::steady_clock::now();
+    auto lap = [&](uint64_t& us) {
+        if (!profile) return;
+        glFinish();
+        const auto now = std::chrono::steady_clock::now();
+        us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(now - t).count());
+        t = now;
+    };
+    if (profile) stats_.profiled++;
+    uint32_t dispcnt = f.dispcnt;
+    if (options_ & kNoTextures) dispcnt &= ~1u;
+    if (options_ & kNoEdges) dispcnt &= ~(1u << 5);
     upload(f);
+    lap(stats_.upload_us);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
     glViewport(0, 0, 256, 192);
     glDisable(GL_SCISSOR_TEST);
@@ -288,7 +303,7 @@ void Renderer::draw(const Frame& f) {
 
     const GLuint prog = programs_[!f.polys.empty() && f.polys[0].wbuffer ? 1 : 0];
     glUseProgram(prog);
-    uniform(prog, "u_dispcnt", float(f.dispcnt));
+    uniform(prog, "u_dispcnt", float(dispcnt));
     uniform(prog, "u_alpha_ref", float(f.alpha_ref));
     uniform(prog, "u_pass", 0.0f);
     uniform(prog, "u_idpass", 0.0f);
@@ -343,7 +358,7 @@ void Renderer::draw(const Frame& f) {
         }
         const GLsizei count = GLsizei(verts_.size()) - first;
         const GLenum func = (p.attr & (1 << 14)) ? GL_LEQUAL : GL_LESS;  // (the "equal" test: within a margin, roughly)
-        const uint32_t fmt = (f.dispcnt & 1) ? (p.texparam >> 26) & 7 : 0;
+        const uint32_t fmt = (dispcnt & 1) ? (p.texparam >> 26) & 7 : 0;
         stats_.polygons++;
         if (alpha == 31) {
             add(draws, {false, func, true, 1, first, count});
@@ -390,7 +405,7 @@ void Renderer::draw(const Frame& f) {
         glDrawArrays(GL_TRIANGLES, d.first, d.count);
         // elsewhere, but not over its own ID: blend (those it just drew carry its ID now)
         glEnable(GL_BLEND);
-        if (f.dispcnt & (1 << 3)) glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
+        if (dispcnt & (1 << 3)) glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
         else glBlendFuncSeparate(GL_ONE, GL_ZERO, GL_ONE, GL_ONE);
         glBlendEquationSeparate(GL_FUNC_ADD, GL_MAX);
         glStencilFunc(GL_NOTEQUAL, d.mark, 0xFF);
@@ -401,10 +416,11 @@ void Renderer::draw(const Frame& f) {
     glDisable(GL_STENCIL_TEST);
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
+    lap(stats_.polygons_us);
 
     // the opaque pixels' polygon IDs and depths, for edge marking: the opaque polygons again, in their own picture
     const uint32_t clear_id = (f.clear_attr1 >> 24) & 0x3F;
-    const bool edges = f.dispcnt & (1 << 5);
+    const bool edges = dispcnt & (1 << 5);
     if (edges) {
         glBindFramebuffer(GL_FRAMEBUFFER, id_fbo_);
         glClearColor((float(clear_id) + 0.25f) / 255.0f, (float(clear_z & 0xFF) + 0.25f) / 255.0f,
@@ -420,11 +436,12 @@ void Renderer::draw(const Frame& f) {
     }
     glDisable(GL_DEPTH_TEST);
     for (int i = 0; i < 4; i++) glDisableVertexAttribArray(i);
+    lap(stats_.ids_us);
 
     // the final pass: edge marking, and the picture in the colour buffer's format
     glBindFramebuffer(GL_FRAMEBUFFER, final_fbo_);
     glUseProgram(final_program_);
-    uniform(final_program_, "u_dispcnt", float(edges ? f.dispcnt : f.dispcnt & ~(1u << 5)));
+    uniform(final_program_, "u_dispcnt", float(dispcnt));
     uniform(final_program_, "u_clear_id", float(clear_id));
     uniform(final_program_, "u_clear_z", float(clear_z));
     glActiveTexture(GL_TEXTURE1);
@@ -438,6 +455,7 @@ void Renderer::draw(const Frame& f) {
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, tri);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glDisableVertexAttribArray(0);
+    lap(stats_.final_us);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
