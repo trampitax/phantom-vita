@@ -569,7 +569,7 @@ ARM9 21, geometry 12.3, scheduler 11.3 (with what it calls), ARM7 8.9, 2D record
 
 ### The geometry engine on a thread of its own (2026-12-16)
 
-`gx_instant=2` (off by default until it has run on the Vita). The engine's work (12.3 ms of the refresh that draws, run 37)
+`gx_instant=2`. The engine's work (12.3 ms of the refresh that draws, run 37)
 goes to another core. In its way: how long melonDS's engine takes over a polygon depends on whether the polygon is kept, so with
 its timing each thread would wait for the other at every one. So the engine here takes no time: a command is done when it is
 written, the ARM9 never waits, and only a SwapBuffers holds the queue until the VBlank. Not melonDS's timing any more.
@@ -585,6 +585,11 @@ On the PC: every finished 3D picture the same, polygon by polygon and in the sam
 (`gx_instant` 2 and 1) the same pictures at the same cycle and the same sound, six runs over. `gx_trace` writes each
 picture's hash to `<out>.gx.pic`. The geometry in the emulation's thread: 0.27 to 0.07 ms a frame; waits ~26 us a picture.
 Configs 38 and 39 (timed).
+
+**On the Vita (runs 38, 39).** 43.8 frames/s (run 36: 37.6), 22.8 ms a frame in place of 26.6; polygons counted as on the PC. The
+refresh that draws went from 53.9 to 42.4 ms, the two others are as they were (13.3): 69.1 ms by threes, against 50.2 at full speed.
+Timed, the geometry went from 4.2 to 0.55 ms a frame, with the rest unchanged: ARM9+runtime 9.0, ARM7 8.1, scheduler 6.7, 2D recording
+3.0.
 
 ## Faults seen on the Vita, and what ended them
 
