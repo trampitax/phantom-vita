@@ -593,7 +593,7 @@ Timed, the geometry went from 4.2 to 0.55 ms a frame, with the rest unchanged: A
 
 ### The sound mixed on a thread of its own (2026-12-16)
 
-`spu_thread` (0, off, until it has run on the Vita). The mix is most of the scheduler's time, and little waits for it: the ARM7's
+`spu_thread` (0, off by default). The mix is most of the scheduler's time, and little waits for it: the ARM7's
 reads and writes of the sound registers, the next mix, the frame's end. `src/spu/spu.cpp` gives each mix (32 samples, some 17 a
 frame) to another thread, and melonDS's functions that touch the SPU wait for it first (`--wrap`).
 
@@ -607,6 +607,11 @@ frame) to another thread, and melonDS's functions that touch the SPU wait for it
 
 Exact: the SPU's state after each mix (`spu_trace`) and, with the thread really running alongside, every sample that comes
 out (`sound_dump`), the same as without it, over the same three scripts. Configs 40 (woken), 41 (looks), 42 (40, timed).
+
+**On the Vita (runs 40 to 42).** Woken for each mix (1): 47.1 frames/s, 21.2 ms a frame (run 38: 43.8, 22.8). Looking for work
+(2): 44.7; half the mixes were needed before it had looked. So 1 it is. The refreshes by threes: 40.7 + 2 x 11.8 = 63.6 ms, against 50.2
+at full speed. Timed, the scheduler went from 6.65 to 5.04 ms a frame, the rest as it was: ARM9+runtime 9.0, ARM7 8.0, 2D
+recording 3.05. 13,057 of the 30,060 mixes were still being made when something needed them.
 
 ## Faults seen on the Vita, and what ended them
 
