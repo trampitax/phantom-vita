@@ -4,8 +4,8 @@
 //
 // First stage (the desktop, GLES 3.0): vertex colours (and the toon/highlight table), textures (the 7 formats,
 // decoded in the shader from the texture VRAM), Z or W depth, the alpha test, translucent pixels blended in the
-// polygons' order, the clear colour and depth. Not yet: shadow polygons, polygon ID tests, wireframe and line
-// polygons, edge marking, fog, anti-aliasing, the clear bitmap.
+// polygons' order (not twice over the same translucent polygon ID), the clear colour and depth, edge marking. Not
+// yet: shadow polygons, wireframe and line polygons, fog, anti-aliasing, the clear bitmap.
 #pragma once
 
 #include <cstdint>
@@ -38,7 +38,9 @@ public:
 private:
     std::string error_;
     unsigned program_ = 0, fbo_ = 0, color_ = 0, depth_ = 0, vram_ = 0;
-    int u_toon_ = -1, u_dispcnt_ = -1, u_wbuffer_ = -1, u_alpha_ref_ = -1, u_pass_ = -1;
+    int u_toon_ = -1, u_dispcnt_ = -1, u_wbuffer_ = -1, u_alpha_ref_ = -1, u_pass_ = -1, u_idpass_ = -1;
+    unsigned id_ = 0, id_fbo_ = 0, id_depth_ = 0;  // the opaque pixels' polygon IDs and depths (edge marking)
+    unsigned final_ = 0, final_fbo_ = 0, edge_program_ = 0;  // the picture after the final pass
     std::vector<uint8_t> staging_;
     std::vector<Vertex> verts_;
 };
