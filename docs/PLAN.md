@@ -537,7 +537,7 @@ the bench's host had none. Now `src/vita/sound_vita.cpp` plays them (`sound`, on
 a queue (`src/bench/sound_queue.hpp`). While the game runs below full speed there are too few samples: the queue plays
 them more slowly instead of leaving holes, so the sound is slow and low in pitch, and right only at full speed. With the
 frame times of runs 31 and 32 on the PC: one gap, at the very start, at 0.48 and 0.59 of full speed on average; at full
-speed no gap. `sound_dump=1` (desktop) writes the samples to a file.
+speed no gap. Run 33, with the sound: 35.6 frames/s (run 32 without: 35.2), one gap, no samples dropped. `sound_dump=1` (desktop) writes the samples to a file.
 
 ## Faults seen on the Vita, and what ended them
 
@@ -562,11 +562,13 @@ through `floor()` first (`PIX`, the ids in `compose_shader.hpp`). A half-pixel s
 dropping the depth test for back-to-front drawing (run 22.3) were wrong guesses; the second stays (harmless, one
 buffer less).
 
-**The picture flickers a little** (run 31). Cause not found yet. New in that run: 3D pictures kept from the frame before.
-Suspected, not shown: the frames timed on the GPU (one in 16, a glFinish between the 3D's passes); a fault in such a
-picture would have lasted one refresh up to run 30, and three since. That timing is now off unless asked for
-(`gpu_profile`). Config 34 (`gpu3d_check`) has the Vita compare what it showed with a full draw, apart for the pictures
-drawn, timed and kept; config 35 (`gpu3d_repeat=0`) draws every one again.
+**Link's shadow flickers** (seen from run 31 on, first taken for the whole picture). The shadow lies flat on the ground and
+asks for the "equal" depth test (polygon attribute bit 14), which on the DS passes within a margin: 0xFF either side with
+W-buffering, 0x200 with Z-buffering. Ours was less-or-equal with no margin, so rounding decided pixel by pixel, differently
+in each picture. Fix (`src/gpu3d/render3d.cpp`): such a polygon is drawn nearer by the margin. Over the walk's 1800 frames
+on the PC, pixels clearly off from melonDS's around those polygons went from 37 % to 13 %. Not done: further in front than
+the margin melonDS draws nothing, and we do. A wrong guess first: the 3D pictures kept or timed. Run 34 (`gpu3d_check`)
+set 395 of them beside a full draw, on the Vita: not one pixel different.
 
 **How these were found:** config 22 (`gpu2d_dumps`, `gpu2d_dump_every`) writes frames as the Vita composed them,
 data and every pass's picture (`bench-NN-gpu2d-FFFFF.bin`); `build-desktop/bench/gpu2d_replay FILE.bin` composes

@@ -383,12 +383,16 @@ void Renderer::draw(const Frame& f) {
 
         const float su = tex ? 1.0f / (16.0f * float(tex->width)) : 0.0f;
         const float sv = tex ? 1.0f / (16.0f * float(tex->height)) : 0.0f;
+        // The "equal" depth test (what lies flat on something: Link's shadow on the ground) passes within a margin, on
+        // either side (DepthTest_Equal_W, _Z): the polygon is drawn that much nearer. (Not the margin's other side:
+        // further in front than it, melonDS draws nothing.)
+        const uint32_t margin = !(p.attr & (1 << 14)) ? 0 : wbuffer ? 0xFF : 0x200;
         const GLint first = GLint(verts_.size());
         auto put = [&](const gpu3d::Vertex& v) {
             const float w = float(v.w ? v.w : 1);
             // (half a pixel on: GL takes a pixel at its centre, melonDS's rasteriser at its corner)
             const float x = (float(v.x) + 0.5f) / 128.0f - 1.0f, y = (float(v.y) + 0.5f) / 96.0f - 1.0f;
-            const float z = depth_of(v.z) * 2.0f - 1.0f;
+            const float z = std::max(depth_of(v.z > margin ? v.z - margin : 0), 0.0f) * 2.0f - 1.0f;
             verts_.push_back({x * w, y * w, z * w, w, float(v.r), float(v.g), float(v.b), float(v.s) * su,
                               float(v.t) * sv, float(alpha), float(id)});
         };
@@ -398,7 +402,7 @@ void Renderer::draw(const Frame& f) {
             put(f.verts[p.first + j + 1]);
         }
         const GLsizei count = GLsizei(verts_.size()) - first;
-        const GLenum func = (p.attr & (1 << 14)) ? GL_LEQUAL : GL_LESS;  // (the "equal" test: within a margin, roughly)
+        const GLenum func = margin ? GL_LEQUAL : GL_LESS;
         const GLuint name = tex ? tex->name : 0;
         Program* const programs = programs_[tex ? 1 : 0][!tex && mode == 1 ? 0 : mode];
         if (opaque) {

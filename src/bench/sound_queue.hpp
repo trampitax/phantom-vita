@@ -45,6 +45,8 @@ public:
         rate_ += (want - rate_) * 0.05f;
         uint32_t i = 0;
         if (playing_) {
+            played_ += n;
+            rates_ += double(rate_) * n;
             for (; i < n && have >= 2; i++) {
                 const int16_t* a = &ring_[(r & (kSize - 1)) * 2];
                 const int16_t* b = &ring_[((r + 1) & (kSize - 1)) * 2];
@@ -56,8 +58,6 @@ public:
         }
         for (; i < n; i++) out[i * 2] = out[i * 2 + 1] = 0;
         r_.store(r, std::memory_order_release);
-        played_ += n;
-        rates_ += double(rate_) * n;
     }
 
     // For the report (read once both sides are quiet, or near enough).
@@ -65,6 +65,7 @@ public:
     uint64_t dropped() const { return dropped_; }
     uint64_t gaps() const { return gaps_; }
     int peak() const { return peak_; }
+    // (while it played: not the silence before it starts)
     double mean_rate() const { return played_ ? rates_ / double(played_) : 0.0; }
 
 private:
