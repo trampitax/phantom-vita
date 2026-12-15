@@ -311,10 +311,17 @@ private:
             for (int v = 0; v < 192; v++) {
                 const melonDS::u32* raw = buf + v * k3dScanlineWidth + k3dFirstPixelOffset;
                 uint32_t* dst = out + v * 256;
-                // GetLine's X scroll: xpos 0-255 moves the line left, 256-511 right
-                for (int i = 0; i < 256; i++) {
-                    const int j = (xpos & 0x100) ? i - (512 - xpos) : i + xpos;
-                    dst[i] = (j >= 0 && j < 256) ? raw[j] : 0;
+                // GetLine's X scroll: xpos 0-255 moves the line left, 256-511 right (whole rows: run 24 spent
+                // ~3 ms a frame here pixel by pixel)
+                if (xpos == 0) {
+                    std::memcpy(dst, raw, 256 * sizeof(uint32_t));
+                } else if (xpos & 0x100) {
+                    const int gap = 512 - xpos;
+                    std::memset(dst, 0, gap * sizeof(uint32_t));
+                    std::memcpy(dst + gap, raw, (256 - gap) * sizeof(uint32_t));
+                } else {
+                    std::memcpy(dst, raw + xpos, (256 - xpos) * sizeof(uint32_t));
+                    std::memset(dst + (256 - xpos), 0, xpos * sizeof(uint32_t));
                 }
             }
             return;
