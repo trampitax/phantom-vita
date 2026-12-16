@@ -1,0 +1,69 @@
+# Controls
+
+Phantom Hourglass was made for the stylus alone. On the Vita you can still play all of it by touching the screen, and
+Link can also be played with the stick and the buttons.
+
+## Link
+
+| Vita | What it does |
+|---|---|
+| Left stick, D-pad | Link runs. The stick pushed a little, or Square held: he walks |
+| Cross | The sword. Press it again during a stroke and the next one follows |
+| Triangle | The spin attack |
+| Circle, standing | Talk, read, open, lift what is in front of Link |
+| Circle, running | Roll. Pushing against something (a barrel, a sign, a chest, a person): the same as standing |
+| Circle, with something over his head | Throw it the way the stick points, or the way Link faces |
+| Circle or Cross, in a conversation | The next page |
+
+Too many spin attacks in a row make Link dizzy: that is the game's own rule.
+
+## Items (boomerang, bombs, bow...)
+
+Choose the item on the touch screen, as on the DS. Then:
+
+| Vita | What it does |
+|---|---|
+| L or R, held | Holds the item ready |
+| Right stick | Aims it. Marks on the bottom screen show where |
+| The other of L and R, or Circle | Uses it |
+| Cross | Cancels |
+
+- **Boomerang, bombchu**: hold the second button, draw the path with the right stick, let go to throw.
+- **Bow**: hold the second button, aim, let go to shoot.
+- **Bombs**: the farther the stick is pushed, the farther the bomb goes. Square drops it at Link's feet.
+- **Grappling hook, hammer, shovel**: move the mark with the stick and tap the second button.
+
+You can also hold L or R and touch or draw on the screen with a finger.
+
+## Touch screen
+
+A finger on the DS's bottom screen is the stylus: menus, the map and its notes, answers in a conversation, puzzles and
+the ship are played this way. A finger always comes before the buttons.
+
+## The right stick, with no item held ready
+
+| Direction | What it does |
+|---|---|
+| Up | Blows or shouts into the microphone, while held |
+| Down | Closes the DS, while held (a puzzle asks for it) |
+| Right | The next screen layout: bottom screen large, both the same, top screen large |
+| Left | Marks this moment in the log as slow (for testing) |
+
+## Start and Select
+
+| Vita | What it does |
+|---|---|
+| Start | The DS's Start |
+| Select, or Select + Up | The collection screen |
+| Select + D-pad | The D-pad's own shortcuts on the DS |
+| Start + Select, held two seconds | Leaves the game and writes the report |
+
+Leave with Start + Select rather than with the PS button, so that the report is written. Save in the game first: leaving
+does not save for you.
+
+## Not there yet
+
+- Choosing an answer with the D-pad or the stick: touch it.
+- Changing which button does what.
+- Aiming items with the right stick has not been tried in the game itself yet. If an item misbehaves, use the touch
+  screen and say which one it was.
