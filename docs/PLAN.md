@@ -651,6 +651,27 @@ size, timed, in the refresh that draws: ARM9+runtime (some 21 ms), scheduler 9.2
 **2D recording: not worth it.** Its 3 ms in run 42 are mostly the bench's own clock, read some 770 times a frame when timing; what it
 really takes was put at 0.6 to 0.8 ms. Left as it is.
 
+### The game played (2026-12-16)
+
+`phantom.vpk` (title PHVT00001) is the bench's own program with `play.txt` in its package, which makes it run `src/play` in place
+of the measurements. It is for finding what runs slowly in the whole game, not only in the bench's 30 seconds.
+
+- **Controls**: upstream's hooks in the game (`ph_pad_hooks.cpp`) give the stick and the buttons Link's moves, as on its other
+  platforms; the touch screen is the DS's bottom one, wherever the layout has it. The right stick stands in for what the Vita lacks
+  (up: blow; down: close the DS) and for the layout and a mark in the log. The pointer, the choices with the D-pad and the item aiming
+  by stick of upstream's front end are not here: those are touched.
+- **Speed**: 59.8261 refreshes a second (`pacer.hpp`). The refresh the game draws in may come late, and those after it catch up; more
+  than 60 ms behind is lost, and counted.
+- **The save**: `ux0:data/phantom-vita/play/azee.sav`, taken the first time from the bench's `azee.sav`, which is left alone. Written by
+  a thread of its own a moment after the game stops writing, beside the old one (`.bak`).
+- **The log**: `play-NN-result-seconds.csv`'s line a second has the place, the speed, the worst three refreshes and Link's position, and a
+  mark writes out the last 600 refreshes. `play-NN-result.txt` (only when left by Start + Select) sums up each map.
+- **Settings**: `ux0:data/phantom-vita/play.cfg` takes the bench's, and `layout` (0 to 2), `language` (the console's if not given) and
+  `pace`.
+
+Checked on the PC (`--set play=1`, `bench/play.txt`): Link walks by the stick, the speed holds at 1.000, and a save made from nothing is
+written and read back. Not yet run on the Vita.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

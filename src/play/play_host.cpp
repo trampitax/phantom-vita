@@ -1,0 +1,187 @@
+#include "play_host.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <thread>
+
+#include "gx.hpp"
+#include "ph_pad_hooks.hpp"
+#include "ph_warp.hpp"
+#include "ui.hpp"
+
+#ifdef __vita__
+#include <psp2/kernel/threadmgr.h>
+
+#include "present_gl.hpp"
+#include "sound_vita.hpp"
+#endif
+
+namespace play {
+
+namespace {
+
+double now_ms() {
+    using namespace std::chrono;
+    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
+
+void wait_ms(double ms) {
+#ifdef __vita__
+    if (ms > 0.05) sceKernelDelayThread(SceUInt(ms * 1000));
+#else
+    std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(ms));
+#endif
+}
+
+constexpr double kFull = 59.8261;
+
+}  // namespace
+
+bool PlayHost::on_frame(const ntr::Frame& f) {
+    if (o_.alive) o_.alive();
+    const double now = now_ms();
+    if (frames_ == 0) {
+        start_ = last_ = second_start_ = now;
+        ph::padhooks::set_active(true);
+        if (!o_.state.empty()) rt_->request_load_state(std::move(o_.state));
+    }
+    frames_++;
+    if (frames_ % 15 == 0) ui::keep_awake();
+    // (a console that slept comes back after a long time: not the game's)
+    if (now - last_ > 3000) pacer_.restart(), second_start_ = now, in_second_ = 0, emu_sum_ = emu_max_ = three_max_ = 0;
+    last_ = now;
+    measure(now, float(f.emu_ms));
+    if (keeper_.frame()) ui::play_text(3, "saved");
+    input();
+    if (quit_ || failed_ || (o_.frames && frames_ >= o_.frames)) return keeper_.hurry(), false;
+    if (o_.pace) {
+        const double w = pacer_.next(now_ms());
+        waited_ += w;
+        wait_ms(w);
+    }
+    return true;
+}
+
+void PlayHost::input() {
+    Pad p = o_.pad ? o_.pad(frames_) : pad_read(layout_);
+    uint32_t held = p.buttons;
+    uint32_t pressed = held & ~held_;
+    held_ = held;
+
+    constexpr uint32_t kLeave = ntr::KeyStart | ntr::KeySelect;
+    leaving_ = (held & kLeave) == kLeave ? leaving_ + 1 : 0;
+    if (leaving_ >= 120) quit_ = true;
+
+    // The right stick: something to hold (up, down) or to do once (left, right).
+    int way = 0;
+    if (std::hypot(p.rx, p.ry) > (right_ ? 0.5f : 0.75f))
+        way = right_ ? right_ : std::fabs(p.ry) > std::fabs(p.rx) ? (p.ry < 0 ? 1 : 3) : (p.rx > 0 ? 2 : 4);
+    if (way != right_) {
+        if (way == 2) {
+            layout_ = (layout_ + 1) % kLayouts;
+            ui::play_layout(layout_);
+        }
+        if (way == 4) mark();
+        right_ = way;
+    }
+    ntr::set_mic_blow(way == 1);
+    ntr::set_mic_sample(way == 1);
+    ntr::set_lid_closed(way == 3);
+
+    // Link's moves, in the game (before Layout takes their buttons from what the game sees).
+    ph::padhooks::set_stick(p.lx, p.ly);
+    ph::padhooks::set_buttons(held, pressed);
+    buttons_.step(held, pressed);
+    // A finger comes first; then A's tap in front of Link.
+    int tx = p.tx, ty = p.ty, ax = 0, ay = 0;
+    bool touching = p.touching;
+    if (ph::padhooks::tap(ax, ay) && !touching) touching = true, tx = ax, ty = ay;
+    rt_->set_buttons(held, pressed);
+    if (touching) rt_->touch(std::clamp(tx, 0, 255), std::clamp(ty, 0, 191));
+    else rt_->release_touch();
+}
+
+void PlayHost::measure(double now, float emu_ms) {
+    recent_[frames_ % recent_.size()] = emu_ms;
+    in_second_++;
+    emu_sum_ += emu_ms;
+    emu_max_ = std::max(emu_max_, emu_ms);
+    if (frames_ >= 3) {  // (the game draws in one refresh of three)
+        float three = 0;
+        for (int i = 0; i < 3; i++) three += recent_[(frames_ - i) % recent_.size()];
+        three_max_ = std::max(three_max_, three);
+    }
+    if (now - second_start_ >= 1000) second(now);
+}
+
+void PlayHost::second(double now) {
+    ph::warp::frame([this](uint32_t a) { return rt_->peek32(a); });
+    const int course = ph::warp::current_course(), map = course < 0 ? -1 : ph::warp::current_map();
+    const double speed = in_second_ * 1000.0 / (now - second_start_) / kFull, emu = emu_sum_ / in_second_;
+    const double lost = pacer_.lost_ms() - lost_before_;
+    const uint64_t polygons = gx::counts.polygons;
+    const bool slow = lost > 10;
+    const auto at_pos = [this](uint32_t k) { return double(int32_t(rt_->peek32(0x027E0F94 + k))) / 4096; };  // (gPlayerPos)
+    char buf[200];
+    if (seconds_ == 0)
+        keeper_.log("time_s,course,map,speed,emulation_ms,worst_ms,worst_three_ms,waited_ms,lost_ms,polygons,x,y,z\n");
+    std::snprintf(buf, sizeof buf, "%.0f,%d,%d,%.3f,%.2f,%.1f,%.1f,%.0f,%.0f,%llu,%.1f,%.1f,%.1f\n", (now - start_) / 1000, course, map, speed,
+                  emu, double(emu_max_), double(three_max_), waited_, lost,
+                  (unsigned long long)((polygons - polygons_) / unsigned(in_second_)), at_pos(0), at_pos(4), at_pos(8));
+    keeper_.log(buf);
+    std::snprintf(buf, sizeof buf, "%3.0f%%  %.1f ms", speed * 100, emu);
+    ui::play_text(0, buf);
+    if (seconds_ % 4 == 3) ui::play_text(3, "");
+    seconds_++, slow_seconds_ += slow;
+    auto at = std::find_if(places_.begin(), places_.end(), [&](const Place& p) { return p.course == course && p.map == map; });
+    if (at == places_.end()) at = places_.insert(places_.end(), Place{course, map, 0, 0, 0, 0});
+    at->seconds++, at->slow += slow, at->emu += emu, at->worst = std::max(at->worst, double(three_max_));
+    polygons_ = polygons, lost_before_ = pacer_.lost_ms();
+    waited_ = 0, emu_sum_ = emu_max_ = three_max_ = 0, in_second_ = 0, second_start_ = now;
+}
+
+void PlayHost::mark() {
+    marks_++;
+    char buf[160];
+    std::snprintf(buf, sizeof buf, "# mark %u at %.1f s, %s; the last refreshes, ms:\n#", marks_, (last_ - start_) / 1000,
+                  ph::warp::where_text().c_str());
+    std::string s = buf;
+    const uint64_t n = std::min<uint64_t>(frames_, recent_.size());
+    for (uint64_t i = n; i-- > 0;) {
+        std::snprintf(buf, sizeof buf, " %.1f", double(recent_[(frames_ - i) % recent_.size()]));
+        s += buf;
+    }
+    keeper_.log(s + "\n");
+    std::snprintf(buf, sizeof buf, "mark %u", marks_);
+    ui::play_text(3, buf);
+}
+
+void PlayHost::on_audio([[maybe_unused]] const int16_t* samples, [[maybe_unused]] size_t frames) {
+#ifdef __vita__
+    sound::write(samples, frames);
+#endif
+}
+
+void PlayHost::on_state_loaded(bool ok, const std::string& error) {
+    failed_ = !ok;
+    std::fprintf(stderr, "play: state %s%s\n", ok ? "loaded" : "not loaded: ", error.c_str());
+}
+
+std::string PlayHost::report() const {
+    char buf[240];
+    std::snprintf(buf, sizeof buf, "played %.0f s, %llu refreshes; %u seconds of %u fell behind (%.1f s lost); %u marks, %u saves\n",
+                  (last_ - start_) / 1000, (unsigned long long)frames_, slow_seconds_, seconds_, pacer_.lost_ms() / 1000, marks_,
+                  keeper_.saves());
+    std::string s = buf;
+    for (const Place& p : places_) {
+        const char* name = p.course < 0 ? "no course" : ph::warp::course_label(p.course);
+        std::snprintf(buf, sizeof buf, "  %-28s map %3d: %4u s, %4u slow; emulation %.1f ms a refresh, worst three %.0f ms\n",
+                      name ? name : "?", p.map, p.seconds, p.slow, p.emu / p.seconds, p.worst);
+        s += buf;
+    }
+    return s;
+}
+
+}  // namespace play

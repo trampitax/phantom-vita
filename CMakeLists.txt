@@ -105,9 +105,10 @@ set_source_files_properties(${PH_ARM7_SRC} ${PH_ARM7_NONE} PROPERTIES COMPILE_OP
 
 add_executable(ph_bench
   ${PH_ARM7_SRC} src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/arm9/calls.cpp src/arm9/memory.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp
+  src/play/play_host.cpp src/play/keeper.cpp ${PH_SRC}/ph_actions.cpp
   ${PH_SRC}/ph_game.cpp ${PH_SRC}/ph_hooks.cpp ${PH_SRC}/ph_pad_hooks.cpp ${PH_SRC}/ph_text.cpp
   ${PH_SRC}/ph_warp.cpp ${PH_SRC}/ph_temple.cpp ${PH_HD_FONT_SRC})
-target_include_directories(ph_bench PRIVATE src/bench src/arm7 src/arm9 src/gx src/spu src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
+target_include_directories(ph_bench PRIVATE src/bench src/play src/arm7 src/arm9 src/gx src/spu src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
 target_compile_options(ph_bench PRIVATE -O2)
 # (melonDS's geometry and sound count on signed numbers that wrap around)
 set_source_files_properties(src/gx/gx.cpp src/spu/spu.cpp src/arm7/arm7.cpp PROPERTIES COMPILE_OPTIONS -fwrapv)
@@ -151,7 +152,7 @@ endforeach()
 
 if(VITA)
   include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
-  target_sources(ph_bench PRIVATE src/vita/ui_vita.cpp src/vita/present_gl.cpp src/vita/sound_vita.cpp src/vita/melon_sync_vita.cpp
+  target_sources(ph_bench PRIVATE src/vita/ui_vita.cpp src/vita/present_gl.cpp src/vita/sound_vita.cpp src/vita/pad_vita.cpp src/vita/melon_sync_vita.cpp
     src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp)
   target_include_directories(ph_bench PRIVATE src/vita src/gpu3d)
   # melonDS's semaphores and mutexes on the kernel's objects (src/vita/melon_sync_vita.cpp), in place of upstream's.
@@ -174,7 +175,7 @@ if(VITA)
   # vitaGL (LGPL-3.0) and what it needs: shaders are compiled on the console (libshacccg.suprx, which DSVita needs too).
   target_link_libraries(ph_bench PRIVATE vitaGL vitashark SceShaccCgExt mathneon SceShaccCg_stub SceGxm_stub
     SceKernelDmacMgr_stub SceCommonDialog_stub SceAppMgr_stub SceIme_stub)
-  target_link_libraries(ph_bench PRIVATE SceDisplay_stub SceAudio_stub SceSysmodule_stub ScePower_stub SceSysmem_stub SceAppUtil_stub pthread)
+  target_link_libraries(ph_bench PRIVATE SceDisplay_stub SceCtrl_stub SceTouch_stub SceAudio_stub SceSysmodule_stub ScePower_stub SceSysmem_stub SceAppUtil_stub pthread)
   # libstdc++ reaches pthread through weak references (gthr-default.h), and the linker turns a call to a weak symbol
   # nothing else links into a nop. pthread_cancel tells it threads exist (without it std::thread throws); without
   # pthread_once a function-static's guard locks a null mutex; without pthread_cond_* a condition_variable never waits.
@@ -185,9 +186,16 @@ if(VITA)
   # As eidos-vita (vitasdk/vita-toolchain issue 303): room for the SCE tables after a large code segment.
   target_link_options(ph_bench PRIVATE "-Wl,--defsym=__sce_headroom=0x10000")
   # The largest memory budget an application can ask for (about 365 MiB), as eidos-vita.
-  set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
+  set(PH_SFO "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
   vita_create_self(ph_bench.self ph_bench UNSAFE)
+  # Two applications from the one program: play.txt in its package makes it the game (src/play), else it is the bench.
+  # (vita_create_vpk is a macro that adds to these, so each starts afresh.)
+  set(VITA_MKSFOEX_FLAGS "${PH_SFO}")
   vita_create_vpk(ph_bench.vpk PHVB00001 ph_bench.self VERSION 01.00 NAME "PH bench")
+  set(VITA_MKSFOEX_FLAGS "${PH_SFO}")
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/play.txt "play\n")
+  vita_create_vpk(phantom.vpk PHVT00001 ph_bench.self VERSION 01.00 NAME "Phantom Hourglass"
+    FILE ${CMAKE_CURRENT_BINARY_DIR}/play.txt play.txt)
 endif()
 
 if(NOT VITA)

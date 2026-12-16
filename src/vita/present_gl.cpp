@@ -3,6 +3,7 @@
 
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
+#include <pthread.h>
 #include <vitaGL.h>
 
 #include <cstdio>
@@ -22,6 +23,10 @@ constexpr int kW = 960, kH = 544;
 constexpr int kDsW = 256, kDsH = 192, kDsPixels = kDsW * kDsH;
 // Where the DS screens go: as the framebuffer display has them (src/vita/ui_vita.cpp), so both look the same.
 constexpr int kDsX = 40, kDsTopY = 64, kDsBottomY = 64 + 192 + 16;
+// set_screens, under a lock: top, bottom
+pthread_mutex_t g_rects_mutex = PTHREAD_MUTEX_INITIALIZER;
+play::Rect g_rects[2] = {{kDsX, kDsTopY, kDsW, kDsH}, {kDsX, kDsBottomY, kDsW, kDsH}};
+bool g_scaled = false;  // (set before start: the shader that blends)
 
 // ---- the triple buffer: the emulation thread writes one slot, the present thread reads another, the third waits ----
 struct Slot {
@@ -126,7 +131,8 @@ struct Direct {
     unsigned stride = 0;
 };
 Direct g_dir_panel, g_dir_top, g_dir_bottom;
-GLuint g_prog_rgba = 0, g_prog_bgra = 0;
+GLuint g_prog_rgba = 0, g_prog_bgra = 0, g_prog_scaled = 0;
+GLint g_scaled_rows = -1, g_scaled_by = -1;
 
 // Cg, compiled on the console (vitaGL with libshacccg.suprx, as DSVita needs too). vitaGL takes Cg only as
 // GL_CG_*_SHADER_EXT: as GL_*_SHADER it is GLSL for its translator, compiled when the program links, and Cg there
@@ -144,6 +150,17 @@ const char* kFragmentRgba =
 const char* kFragmentBgra =
     "float4 main(float2 vUv : TEXCOORD0, uniform sampler2D tex) : COLOR {\n"
     "    return float4(tex2D(tex, vUv).bgr, 1.0);\n"
+    "}\n";
+
+// The composition's 256x384 picture larger: a texel stays flat, and only the display's pixel that an edge crosses blends the
+// two. `rows`: the screen's first and last texel centres (the other screen's are next to them).
+const char* kFragmentScaled =
+    "float4 main(float2 vUv : TEXCOORD0, uniform sampler2D tex, uniform float2 u_rows, uniform float2 u_by) : COLOR {\n"
+    "    float2 t = vUv * float2(256.0, 384.0);\n"
+    "    float2 edge = floor(t + 0.5);\n"
+    "    t = edge + clamp((t - edge) * u_by, -0.5, 0.5);\n"
+    "    t.y = clamp(t.y, u_rows.x, u_rows.y);\n"
+    "    return float4(tex2D(tex, t / float2(256.0, 384.0)).rgb, 1.0);\n"
     "}\n";
 
 GLuint shader(GLenum type, const char* src) {
@@ -253,6 +270,15 @@ bool init_gl() {
     g_prog_rgba = program(vs, kFragmentRgba);
     g_prog_bgra = program(vs, kFragmentBgra);
     if (!g_prog_rgba || !g_prog_bgra) return false;
+    if (g_scaled && g_compose) {
+        g_prog_scaled = program(vs, kFragmentScaled);
+        if (g_prog_scaled) {
+            g_scaled_rows = glGetUniformLocation(g_prog_scaled, "u_rows");
+            g_scaled_by = glGetUniformLocation(g_prog_scaled, "u_by");
+        } else {
+            std::fprintf(stderr, "present: the scaled picture's shader failed: nearest pixels instead\n");
+        }
+    }
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     g_tex_panel = texture(kW, kH);
@@ -391,7 +417,21 @@ int thread_main(SceSize, void*) {
                 const int e = screen == 0 ? g_top_engine : 1 - g_top_engine;
                 float v0 = e * 0.5f, v1 = e * 0.5f + 0.5f;
                 if (g_flip) v0 = 1.0f - v0, v1 = 1.0f - v1;
-                quad(g_prog_rgba, g_composer.texture(), kDsX, screen == 0 ? kDsTopY : kDsBottomY, kDsW, kDsH, v0, v1);
+                pthread_mutex_lock(&g_rects_mutex);
+                const play::Rect r = g_rects[screen];
+                pthread_mutex_unlock(&g_rects_mutex);
+                GLuint prog = g_prog_rgba;
+                if (g_prog_scaled) {
+                    prog = g_prog_scaled;
+                    glUseProgram(prog);
+                    const float low = (v0 < v1 ? v0 : v1) * 2 * kDsH;
+                    glUniform2f(g_scaled_rows, low + 0.5f, low + kDsH - 0.5f);
+                    glUniform2f(g_scaled_by, float(r.w) / kDsW, float(r.h) / kDsH);
+                    glBindTexture(GL_TEXTURE_2D, g_composer.texture());
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                }
+                quad(prog, g_composer.texture(), r.x, r.y, r.w, r.h, v0, v1);
             }
         } else if (have_frame) {
             quad(g_prog_bgra, g_tex_top, kDsX, kDsTopY, kDsW, kDsH);
@@ -439,6 +479,13 @@ void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool 
     if (gpu3d) sink.frame3d = &sink_frame3d;
     gpu2d::set_sink(sink);
     gpu2d::set_gpu_3d(gpu3d);
+}
+
+void set_screens(const play::Rect& top, const play::Rect& bottom) {
+    pthread_mutex_lock(&g_rects_mutex);
+    g_rects[0] = top, g_rects[1] = bottom;
+    pthread_mutex_unlock(&g_rects_mutex);
+    g_scaled = true;
 }
 
 void set_gpu3d_tests(int profile, bool repeat, int check) {

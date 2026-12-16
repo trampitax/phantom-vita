@@ -79,6 +79,7 @@
 #include "sleep.hpp"
 #include "renderer.hpp"
 #include "ph_temple.hpp"
+#include "play_host.hpp"
 #include "ui.hpp"
 #ifdef PH_GPU2D_HARNESS
 #include "gpu2d_check.hpp"
@@ -172,6 +173,10 @@ struct Args {
     int gpu3d_check = 0;
     bool sound = true;        // the game's sound played (Vita)
     bool sound_dump = false;  // the game's sound written to a file (desktop)
+    bool play = false;      // the game played (src/play), not measured
+    int layout = 0;         // play's screens at first (play::kLayout)
+    int language = 1;       // the console's: 1 English, 2 French, 5 Spanish
+    bool pace = true;       // play at the DS's speed (false: as fast as it goes)
     int gpu3d_options = 0;  // gpu3d::Renderer::set_options: 1 no textures, 2 no edge marking (what costs what)
 
     // One key=value setting; false if the key is unknown.
@@ -219,6 +224,10 @@ struct Args {
         else if (k == "sound") sound = v != 0;
         else if (k == "sound_dump") sound_dump = v != 0;
         else if (k == "gpu3d_options") gpu3d_options = v;
+        else if (k == "play") play = v != 0;
+        else if (k == "layout") layout = std::clamp(v, 0, play::kLayouts - 1);
+        else if (k == "language") language = std::clamp(v, 0, 5);
+        else if (k == "pace") pace = v != 0;
         else return false;
         return true;
     }
@@ -257,11 +266,15 @@ void phase(const char* what) {
 }
 
 void* watchdog_thread(void* p) {
+    // (seconds counted here, not read off the clock: a console that slept did not get stuck)
     const int limit_s = *static_cast<const int*>(p);
+    long long last = -1, idle = 0;
     while (!g_done) {
         sleep(1);
         if (g_done) break;
-        const long long idle = mono_ms() - g_last_progress_ms.load();
+        const long long at = g_last_progress_ms.load();
+        idle = at == last ? idle + 1000 : 0;
+        last = at;
         if (idle > limit_s * 1000LL) {
             std::fprintf(stderr, "watchdog: no progress for %lld s in phase \"%s\": aborting for a crash dump\n",
                          idle / 1000, g_phase.load());
@@ -283,6 +296,7 @@ struct Step {
     uint64_t frame = 0, frames = 4;
     uint32_t buttons = 0;
     int tx = -1, ty = -1;
+    float lx = 0, ly = 0, rx = 0, ry = 0;  // (play only: the sticks)
     bool quit = false;
 };
 
@@ -322,6 +336,12 @@ bool load_script(const fs::path& p, std::vector<Step>& out, std::string& error) 
             char comma = 0;
             if (!(ss >> s.tx >> comma >> s.ty) || comma != ',')
                 return error = "line " + std::to_string(n) + ": touch x,y", false;
+            ss >> s.frames;
+        } else if (verb == "left" || verb == "right") {  // (a stick: left x,y [frames])
+            char comma = 0;
+            float& x = verb == "left" ? s.lx : s.rx;
+            if (!(ss >> x >> comma >> (verb == "left" ? s.ly : s.ry)) || comma != ',')
+                return error = "line " + std::to_string(n) + ": " + verb + " x,y", false;
             ss >> s.frames;
         } else if (verb == "quit") {
             s.quit = true;
@@ -615,9 +635,15 @@ void* bench_thread(void* p) {
     std::fputs(sys_start.c_str(), stderr);
     ph::temple::set_dir(a.out.parent_path());
     ntr::RuntimeOptions opt;
-    if (!a.save.empty()) opt.save_data = read_file(a.save);
+    std::unique_ptr<play::Keeper> keeper;
+    if (a.play) {
+        fs::path log = a.out;
+        log.replace_extension();
+        keeper = std::make_unique<play::Keeper>(a.out.parent_path() / "play", a.save, log.string() + "-seconds.csv");
+        opt.save_data = keeper->load_save();
+    } else if (!a.save.empty()) opt.save_data = read_file(a.save);
     opt.console_name = "Link";
-    opt.language = 1;
+    opt.language = uint8_t(a.language);
     opt.cpu_speed = a.cpu_speed;
     opt.video.renderer = ntr::Renderer::Software;
     opt.video.threaded = a.threaded;
@@ -667,9 +693,29 @@ void* bench_thread(void* p) {
 
     phase("Creating the runtime");
     gx::set_instant(a.gx_fast && a.gx_instant, a.gx_instant >= 2);
-    BenchHost host(a, std::move(script), std::move(state));
-    std::unique_ptr<ntr::Runtime> rt = ntr::Runtime::create(std::move(rom), code, host, std::move(opt));
+    std::unique_ptr<play::PlayHost> player;
+    if (a.play) {
+        play::Options o;
+        o.pace = a.pace, o.layout = a.layout, o.frames = a.frames, o.state = std::move(state);
+        o.alive = [] { g_last_progress_ms = mono_ms(); };
+        if (!script.empty())
+            o.pad = [script](uint64_t frame) {
+                play::Pad p;
+                for (const Step& s : script) {
+                    if (frame < s.frame || frame >= s.frame + s.frames) continue;
+                    p.buttons |= s.buttons;
+                    p.lx += s.lx, p.ly += s.ly, p.rx += s.rx, p.ry += s.ry;
+                    if (s.tx >= 0) p.touching = true, p.tx = s.tx, p.ty = s.ty;
+                }
+                return p;
+            };
+        player = std::make_unique<play::PlayHost>(std::move(o), *keeper);
+    }
+    BenchHost host(a, a.play ? std::vector<Step>{} : std::move(script), std::move(state));
+    ntr::Host& who = player ? static_cast<ntr::Host&>(*player) : host;
+    std::unique_ptr<ntr::Runtime> rt = ntr::Runtime::create(std::move(rom), code, who, std::move(opt));
     host.attach(rt.get());
+    if (player) player->attach(rt.get());
     if (!arm9::memories_aligned())
         return std::fprintf(stderr, "bench: the DS's memories were not aligned (src/arm9/memory.cpp)\n"), nullptr;
     if (a.arm9_calls) arm9::install(code);
@@ -679,7 +725,7 @@ void* bench_thread(void* p) {
     phase(a.state.empty() ? "Booting" : "Booting, then the state");
     rt->run();
 
-    std::string report = host.report();
+    std::string report = player ? player->report() : host.report();
     char head[256];
     std::snprintf(head, sizeof head, "ph_bench: cpu_speed %d, software renderer %s, state %s, script %s\n",
                   a.cpu_speed, a.threaded ? "threaded" : "single-thread",
@@ -749,7 +795,7 @@ void* bench_thread(void* p) {
         std::fputs(report.c_str(), f);
         std::fclose(f);
     }
-    ctx.result = host.ok() ? 0 : 1;
+    ctx.result = (player ? player->ok() : host.ok()) ? 0 : 1;
     g_done = true;
     ui::status(ctx.result == 0 ? "Done: see the result file" : "Failed: see the log file");
     return nullptr;
@@ -766,25 +812,32 @@ int main(int argc, char** argv) {
     scePowerSetGpuClockFrequency(222);
     scePowerSetGpuXbarClockFrequency(166);
     const fs::path dir = "ux0:data/phantom-vita";
+    a.play = fs::exists("app0:play.txt");  // (which of the two applications this is: CMakeLists.txt)
+    const char* const kind = a.play ? "play" : "bench";
+    if (a.play) {
+        a.gpu2d = 3, a.gpu3d = 2, a.frames = 0;
+        a.language = play::system_language();
+        play::pad_start();
+    }
     a.rom = dir / "rom.nds";
     // This run's number: the first NN with no bench-NN-log.txt yet.
     int run = 1;
     char name[64];
     for (;; run++) {
-        std::snprintf(name, sizeof name, "bench-%02d-log.txt", run);
+        std::snprintf(name, sizeof name, "%s-%02d-log.txt", kind, run);
         if (!fs::exists(dir / name)) break;
     }
     auto run_file = [&](const char* what) {
-        std::snprintf(name, sizeof name, "bench-%02d-%s", run, what);
+        std::snprintf(name, sizeof name, "%s-%02d-%s", kind, run, what);
         return dir / name;
     };
     a.out = run_file("result.txt");
     a.csv = run_file("frames.csv");
-    if (fs::exists(dir / "bench.state")) a.state = dir / "bench.state";
-    if (fs::exists(dir / "bench.txt")) a.script = dir / "bench.txt";
+    if (!a.play && fs::exists(dir / "bench.state")) a.state = dir / "bench.state";
+    if (!a.play && fs::exists(dir / "bench.txt")) a.script = dir / "bench.txt";
     if (fs::exists(dir / "azee.sav")) a.save = dir / "azee.sav";
     std::string unknown;
-    if (std::ifstream cfg(dir / "bench.cfg"); cfg) {
+    if (std::ifstream cfg(dir / (a.play ? "play.cfg" : "bench.cfg")); cfg) {
         for (std::string l; std::getline(cfg, l);) {
             if (const auto h = l.find('#'); h != std::string::npos) l.erase(h);
             if (l.find('=') != std::string::npos && !a.set(l)) unknown += " " + l;
@@ -805,10 +858,13 @@ int main(int argc, char** argv) {
                              a.gpu2d_in_place, a.gpu3d >= 2, unsigned(a.gpu3d_options), a.gpu2d_fast);
     }
     present::set_gpu3d_tests(a.gpu_profile, a.gpu3d_repeat, a.gpu3d_check);
-    ui::init(a.gpu_display);
+    if (a.play) ui::play_init(a.layout);
+    else ui::init(a.gpu_display);
     if (a.sound) sound::start();
-    std::snprintf(name, sizeof name, "Run %02d", run);
-    ui::status(name);
+    if (!a.play) {
+        std::snprintf(name, sizeof name, "Run %02d", run);
+        ui::status(name);
+    }
 #else
     a.out = "bench-result.txt";
     for (int i = 1; i < argc; i++) {

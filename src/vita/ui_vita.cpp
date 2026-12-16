@@ -13,6 +13,7 @@
 
 #include "font8x8_basic.h"
 #include "present_gl.hpp"
+#include "pad.hpp"
 #include "ui.hpp"
 
 namespace ui {
@@ -30,6 +31,9 @@ constexpr uint32_t kBg = 0xFF201810, kText = 0xFFE0E0E0, kDim = 0xFF909090, kAcc
 // The DS screens on the left, the text on the right.
 constexpr int kDsX = 40, kDsTopY = 64, kDsBottomY = 64 + 192 + 16;
 constexpr int kTextX = 340;
+bool playing = false;
+int play_at = 0;                // the layout
+char play_lines[4][40] = {};    // the text beside the screens
 
 void fill(int x, int y, int w, int h, uint32_t c) {
     if (!fb) return;
@@ -124,9 +128,61 @@ void init(bool want_gpu) {
     keep_awake();
 }
 
+// ---- the game played ----
+
+namespace {
+
+void play_draw() {
+    const play::Rect& r = play::kLayout[play_at].text;
+    const bool wide = r.w > r.h;
+    for (int i = 0; i < 4; i++)
+        text(wide ? r.x + (i % 2) * 480 : r.x, r.y + (wide ? i / 2 : i) * 28, i == 0 ? 2 : 1, i == 0 ? kText : kDim, play_lines[i]);
+    if (!wide) {
+        static const char* const kHelp[] = {"right stick", "  up     blow / shout", "  down   close the DS", "  right  other layout",
+                                            "  left   mark as slow", "", "start + select, 2 s:", "  leave"};
+        for (int i = 0; i < 8; i++) text(r.x, r.y + 200 + i * 14, 1, kBar, kHelp[i]);
+    }
+    dirty = true;
+}
+
+}  // namespace
+
+void play_init(int layout) {
+    playing = true;
+    play_at = layout;
+    fb = static_cast<uint32_t*>(std::malloc(size_t(kPitch) * kH * 4));
+    if (!fb) return;
+    fill(0, 0, kW, kH, kBg);
+    play_draw();
+    present::set_screens(play::kLayout[layout].top, play::kLayout[layout].bottom);
+    gpu = present::start(fb, &dirty);
+    if (!gpu) {
+        if (init_framebuffer()) fill(0, 0, kW, kH, kBg), text(40, 40, 2, kAccent, "vitaGL did not start: see the log");
+        show_framebuffer();
+    }
+    keep_awake();
+}
+
+void play_layout(int layout) {
+    play_at = layout;
+    fill(0, 0, kW, kH, kBg);
+    play_draw();
+    present::set_screens(play::kLayout[layout].top, play::kLayout[layout].bottom);
+}
+
+void play_text(int l, const char* s) {
+    if (l < 0 || l >= 4 || std::strcmp(play_lines[l], s) == 0) return;
+    const play::Rect& r = play::kLayout[play_at].text;
+    const bool wide = r.w > r.h;
+    fill(wide ? r.x + (l % 2) * 480 : r.x, r.y + (wide ? l / 2 : l) * 28, wide ? 464 : r.w, 16, kBg);
+    std::snprintf(play_lines[l], sizeof play_lines[l], "%s", s);
+    play_draw();
+}
+
 std::string report() { return gpu ? present::report() : std::string("display: framebuffer, CPU blit\n"); }
 
 void status(const char* s) {
+    if (playing) return play_text(1, s);
     line(0, 2, kText, s);
     dirty = true;
     keep_awake();

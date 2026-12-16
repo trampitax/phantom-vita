@@ -18,6 +18,10 @@ struct Progress {
 #ifdef __vita__
 // gpu: through vitaGL (falls back to the framebuffer if vitaGL does not start).
 void init(bool gpu);
+// The same, for the game played (src/play): both screens as play::kLayout says, and a few lines of text beside them.
+void play_init(int layout);
+void play_layout(int layout);
+void play_text(int line, const char* text);
 // The current phase, as one line ("Reading the ROM", "Measuring", an error...).
 void status(const char* text);
 void progress(const Progress& p);
@@ -29,6 +33,9 @@ void keep_awake();
 std::string report();
 #else
 inline void init(bool) {}
+inline void play_init(int) {}
+inline void play_layout(int) {}
+inline void play_text(int, const char*) {}
 inline void status(const char*) {}
 inline void progress(const Progress&) {}
 inline void screens(const uint32_t*, const uint32_t*) {}

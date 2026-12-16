@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <string>
 
+#include "pad.hpp"
+
 namespace present {
 
 // GPU step 2 (docs/PLAN.md): the present thread composes the DS screens itself, from each frame's 2D data
@@ -36,6 +38,10 @@ void set_gpu3d_tests(int profile, bool repeat, int check);
 // Starts vitaGL and the present thread. `panel` is 960x544 RGBA (0xAABBGGRR), uploaded again whenever `panel_dirty`
 // is set. False if vitaGL did not start (the reason is in the log); nothing else is then usable.
 bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty);
+
+// Where the DS's screens go, before start or while running: at sizes that are not whole multiples, each DS pixel with
+// its edges blended over one of the display's, no more. (The bench's: both at 1x.) With set_compose.
+void set_screens(const play::Rect& top, const play::Rect& bottom);
 
 // The two DS screens (256x192, 0xAARRGGBB), copied: they may be reused once this returns. (Not with set_compose.)
 void frame(const uint32_t* top, const uint32_t* bottom);

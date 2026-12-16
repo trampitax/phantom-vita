@@ -1,0 +1,14 @@
+# A check of play (--set play=1, on the desktop, from the same state as walk.txt): Link walks with the stick, strikes, rolls,
+# and the right stick's functions. The report says where he went (the -seconds.csv's x, y, z).
+ 120 left 1,0 60        # right
+ 240 left -1,0 60       # back
+ 360 left 0,0.4 60      # a little: walks
+ 480 press B 4          # the sword
+ 560 press Up+A 4       # a roll
+ 640 press X 10         # the spin
+ 720 right 0,-1 30      # blows
+ 780 right 0,1 60       # the lid
+ 900 right -1,0 10      # a mark
+ 960 right 1,0 10       # another layout
+1100 touch 230,96 60    # the stylus
+1200 press Start+Select 130
