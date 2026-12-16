@@ -24,7 +24,9 @@ namespace gpu3d {
 class Renderer {
 public:
     // Needs a current GL context; false with error() saying why. flip: as gpu2d::Composer::init's.
-    bool init(bool flip = false);
+    // extra: the picture that many pixels wider on each side, as the frames' vertices then are (gx::set_wide_extra).
+    bool init(bool flip = false, int extra = 0);
+    int width() const { return width_; }
     void set_source_dump(std::string prefix) { dump_prefix_ = std::move(prefix); }
     void shutdown();
     const std::string& error() const { return error_; }
@@ -33,7 +35,7 @@ public:
     // Draws a frame into texture(). Leaves the default framebuffer bound.
     void draw(const Frame& f);
     unsigned texture() const { return final_; }
-    // The picture, as melonDS's colour buffer holds it, line 0 first, 256 a line.
+    // The picture, as melonDS's colour buffer holds it, line 0 first, width() a line.
     void read(std::vector<uint32_t>& out);
 
     struct Stats {
@@ -83,6 +85,7 @@ private:
 
     std::string error_, dump_prefix_, notes_;
     bool flip_ = false;
+    int width_ = 256;
     Program programs_[2][3][2];
     unsigned id_programs_[2] = {};     // [textured]
     unsigned final_programs_[2] = {};  // [edge marking]

@@ -27,6 +27,8 @@ public:
     bool aiming() const { return aiming_; }  // the right stick is the item's
     bool blow() const { return blow_; }
     const ntr::AimHud& hud() const { return hud_; }
+    // How much narrower the world is across on the screen the game sees (the wide picture; 1: as on the DS).
+    void set_wide(float narrower) { narrower_ = narrower; }
 
 private:
     bool in_hand(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, bool message, int& x, int& y);
@@ -43,6 +45,7 @@ private:
     double turning_ = 0;                       // his angle in the last refresh, and for how many it has been the same
     int steady_ = 0;
     int seen_x_ = -1, seen_y_ = -1;            // ... and where it saw him on the screen
+    float narrower_ = 1;
     ntr::ItemAim aim_;
     ntr::AimHud hud_;
     bool aiming_ = false, blow_ = false;

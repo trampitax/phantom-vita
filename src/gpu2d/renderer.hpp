@@ -57,6 +57,14 @@ Stats stats();
 // half a second after the last such frame.
 bool two_screens();
 
+// The wide picture (wide.hpp). set_wide_pictures: the 3D recorded has the margins (set before the runtime is created, with
+// gx::set_wide_extra). wide_layout, at any time: whether engine A, on the bottom screen, may be shown so now; message: a conversation.
+void set_wide_pictures(bool on);
+void wide_layout(bool on, bool message);
+// Engine A's sprites as moved in the frame last taken, if it is a wide one; else null. The emulation's thread.
+const Hud* wide_hud();
+bool wide_flat();  // and whether something lies over the middle of it, to be touched where it is seen (a message, the pause)
+
 // The last whole frame's records (valid until the next frame ends), or null before the first one.
 const FrameLines* last_frame();
 

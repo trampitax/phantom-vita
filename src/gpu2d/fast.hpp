@@ -15,7 +15,8 @@ namespace gpu2d {
 
 class FastComposer {
 public:
-    bool init(bool flip, const std::string& dump_prefix, std::string& error, std::string& notes);
+    // extra: the pictures that many pixels wider on each side (wide.hpp), and tex3d with them.
+    bool init(bool flip, int extra, const std::string& dump_prefix, std::string& error, std::string& notes);
     void shutdown();
     bool ready() const { return merge_ != 0; }
 
@@ -23,7 +24,9 @@ public:
     // modes.
     static bool supports(const FrameData& d);
 
-    // Into fbo (256x384, as Composer's picture). tex3d: the 3D layer with d.gpu3d (else d.out3d is uploaded).
+    int width() const { return width_; }
+
+    // Into fbo (width() x 384, as Composer's picture). tex3d: the 3D layer with d.gpu3d (else d.out3d is uploaded).
     void compose(const FrameData& d, unsigned tex3d, unsigned fbo);
 
     // Pictures' lines (v0-v1 of each one's height) as they are into rows y0-y1 of the framebuffer, `height` rows high: together
@@ -32,8 +35,9 @@ public:
         unsigned texture;
         float v0, v1;
         int y0, y1;
+        float u0 = 0, u1 = 1;
     };
-    void copy(const Strip* strips, int count, unsigned fbo, int height);
+    void copy(const Strip* strips, int count, unsigned fbo, int width, int height);
 
     struct Stats {
         uint64_t frames = 0, bgs_drawn = 0, sprites_drawn = 0, rectangles = 0, draws = 0;
@@ -57,6 +61,7 @@ private:
     void backgrounds(const FrameData& d, unsigned tex3d);
     void merge(const FrameData& d, unsigned fbo);
 
+    int extra_ = 0, width_ = 256;
     unsigned copy_ = 0, clip_ = 0, merge_ = 0;
     int u_on_ = -1, u_ord_ = -1, u_t1_ = -1, u_t2_ = -1, u_is3d_ = -1, u_obj_ = -1, u_back_ = -1, u_backt_ = -1,
         u_fx_ = -1, u_ev_ = -1, u_master_ = -1;
@@ -71,6 +76,8 @@ private:
         uint8_t oam[1024], palette[512];
         ObjLine lines[192];
         uint8_t mosaic[192];
+        uint32_t wide;
+        Hud hud;
     } held_[2];
     std::vector<Vertex> verts_;
     Stats stats_;

@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "line_state.hpp"
+#include "wide.hpp"
 
 namespace gpu2d {
 
@@ -38,6 +39,8 @@ struct FrameData {
     // Composer keeps A's for B.
     uint32_t captured;           // A's picture is captured, whole
     uint32_t shows_capture;      // and B shows nothing but the one captured in the frame before
+    uint32_t wide;               // engine A's picture is a wide one, with its edge pieces moved (wide.hpp)
+    Hud hud;
     uint64_t frame;              // which frame (Stats::frames when it ended)
 };
 

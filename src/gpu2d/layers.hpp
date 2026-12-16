@@ -32,7 +32,8 @@ BgSource bg_source(int engine, int bg, int kind, const EngineLine& l);
 void draw_bg(const FrameData& d, const BgSource& s, std::vector<uint32_t>& out, uint32_t& rows);
 
 // An engine's sprites (256x192; not the OBJ window's), as melonDS's DrawSprites leaves them in OBJLine.
-void draw_sprites(const FrameData& d, int engine, uint32_t* out);
+// extra: rows that many pixels wider on each side (the DS's 256 in the middle); in a wide picture engine A's moved as d.hud says.
+void draw_sprites(const FrameData& d, int engine, uint32_t* out, int extra = 0);
 // The alpha byte of a sprite's pixel: 1 + its BG priority + 4 * (0 normal, 1 semi-transparent, 1 + alpha (1-16) for
 // bitmap sprites).
 

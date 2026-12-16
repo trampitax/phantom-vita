@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "GPU.h"
+#include "gx.hpp"
 #include "GPU3D_Soft.h"
 #include "GPU_Soft.h"
 #include "NDS.h"
@@ -51,6 +52,22 @@ struct Capture {
         holds = in_a_row >= 3 ? 30 : holds ? holds - 1 : 0;
     }
 } g_capture;
+
+// set_wide_pictures, wide_layout
+struct WideNow {
+    bool pictures = false, layout = false, message = false;
+    bool now = false, flat = false;
+    HudMoves moves;
+    Hud hud;
+    void look(const melonDS::GPU& gpu, const uint8_t* oam, bool a_on_top) {
+        // (with BG 0 the 3D, and shown)
+        const uint32_t cnt = gpu.GPU2D_A.DispCnt;
+        now = pictures && layout && !a_on_top && gx::wide_list() && (cnt & 0x108) == 0x108 && ((cnt >> 16) & 3) == 1;
+        // (a layer besides the 3D: a message, the pause's buttons, at their places in the middle)
+        flat = message || (cnt & 0xE00);
+        if (now) hud = moves.step(oam, flat), flat |= hud.sheet;
+    }
+} g_wide;
 
 // What changes at most once a frame, as melonDS's OpenGL renderer takes it: the VRAM banks mapped to each region,
 // flattened (MakeVRAMFlat_*Coherent rebuilds what changed since the last call), then copied. Taken when VBlank starts:
@@ -381,6 +398,9 @@ private:
         d.gpu3d = gpu_3d() ? 1 : 0;
         d.captured = g_capture.now;
         d.shows_capture = g_capture.shown;
+        g_wide.look(GPU, d.oam, d.lines.screen_swap[0] != 0);
+        d.wide = g_wide.now;
+        if (d.wide) d.hud = g_wide.hud;
         d.render3d_xpos = GPU.GPU3D.GetRenderXPos();
         d.render3d_abort = GPU.GPU3D.AbortFrame ? 1 : 0;
         if (gpu_3d()) take_3d(d);
@@ -486,6 +506,10 @@ private:
 
 void set_mode(Mode mode) { g_mode = mode; }
 void set_sink(const Sink& sink) { g_sink = sink; }
+void set_wide_pictures(bool on) { g_wide.pictures = on; }
+void wide_layout(bool on, bool message) { g_wide.layout = on, g_wide.message = message; }
+const Hud* wide_hud() { return g_wide.now ? &g_wide.hud : nullptr; }
+bool wide_flat() { return g_wide.flat; }
 bool two_screens() { return g_capture.holds > 0; }
 Stats stats() { return g_stats; }
 const FrameLines* last_frame() { return g_have_last ? &g_frames[g_back ^ 1] : nullptr; }

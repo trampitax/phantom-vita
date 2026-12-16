@@ -16,6 +16,7 @@
 #include "compose.hpp"
 #include "render3d.hpp"
 #include "renderer.hpp"
+#include "shader_cache.hpp"
 
 namespace present {
 
@@ -29,6 +30,7 @@ constexpr int kDsX = 40, kDsTopY = 64, kDsBottomY = 64 + 192 + 16;
 pthread_mutex_t g_rects_mutex = PTHREAD_MUTEX_INITIALIZER;
 play::Rect g_rects[2] = {{kDsX, kDsTopY, kDsW, kDsH}, {kDsX, kDsBottomY, kDsW, kDsH}};
 float g_top_opacity = 1;
+bool g_wide_bottom = false;
 play::Rect g_strips[kMostStrips];  // set_strips
 int g_strip_count = 0;
 play::Mark g_marks[play::kMostMarks];
@@ -47,6 +49,8 @@ SceUID g_ready = -1;                   // signalled when a frame is put in the m
 
 // set_compose: the slots hold each frame's 2D data instead, and the present thread composes it.
 bool g_compose = false, g_flip = false;
+int g_extra = 0;  // the pictures' margins
+bool g_wide_frame = false;  // the frame composed last is a wide one
 gpu2d::FrameData* g_data[3] = {};
 gpu2d::Composer g_composer;
 bool g_composer_ok = false;
@@ -139,7 +143,7 @@ struct Direct {
 };
 Direct g_dir_panel, g_dir_top, g_dir_bottom;
 GLuint g_prog_rgba = 0, g_prog_bgra = 0, g_prog_scaled = 0, g_prog_faded = 0;
-GLint g_scaled_rows = -1, g_scaled_by = -1, g_scaled_opacity = -1, g_faded_opacity = -1;
+GLint g_scaled_rows = -1, g_scaled_by = -1, g_scaled_size = -1, g_scaled_over = -1, g_scaled_under = -1, g_faded_opacity = -1;
 
 // Cg, compiled on the console (vitaGL with libshacccg.suprx, as DSVita needs too). vitaGL takes Cg only as
 // GL_CG_*_SHADER_EXT: as GL_*_SHADER it is GLSL for its translator, compiled when the program links, and Cg there
@@ -164,30 +168,28 @@ const char* kFragmentFaded =
     "    return float4(tex2D(tex, vUv).rgb, u_opacity);\n"
     "}\n";
 
-// The composition's 256x384 picture larger: a texel stays flat, and only the display's pixel that an edge crosses blends the
-// two. `rows`: the screen's first and last texel centres (the other screen's are next to them).
+// A screen of the composition larger: a texel stays flat, and only the display's pixel that an edge crosses blends the two.
+// `rows`: the screen's first and last texel centres across, then down (the other screen's are next to them). `size`: the
+// composition's, in texels. Where one screen lies over the other (over.x: how opaque, below 1), what is under it is worked out here
+// from the same texture and the two mixed: `under` says where its place in the texture is, from this one's. (Not by the GPU's
+// blending: on the console that left the map opaque.)
 const char* kFragmentScaled =
-    "float4 main(float2 vUv : TEXCOORD0, uniform sampler2D tex, uniform float2 u_rows, uniform float2 u_by, uniform float u_opacity) : COLOR {\n"
-    "    float2 t = vUv * float2(256.0, 384.0);\n"
+    "float3 screen(sampler2D tex, float2 uv, float2 size, float4 rows, float2 by) {\n"
+    "    float2 t = uv * size;\n"
     "    float2 edge = floor(t + 0.5);\n"
-    "    t = edge + clamp((t - edge) * u_by, -0.5, 0.5);\n"
-    "    t.y = clamp(t.y, u_rows.x, u_rows.y);\n"
-    "    return float4(tex2D(tex, t / float2(256.0, 384.0)).rgb, u_opacity);\n"
+    "    t = edge + clamp((t - edge) * by, -0.5, 0.5);\n"
+    "    return tex2D(tex, clamp(t, rows.xy, rows.zw) / size).rgb;\n"
+    "}\n"
+    "float4 main(float2 vUv : TEXCOORD0, uniform sampler2D tex, uniform float4 u_rows, uniform float2 u_by,\n"
+    "            uniform float2 u_size, uniform float2 u_over, uniform float4 u_under) : COLOR {\n"
+    "    float3 c = screen(tex, vUv, u_size, u_rows, u_by);\n"
+    "    float3 below = tex2D(tex, u_under.xy + vUv * u_under.zw).rgb;\n"
+    "    return float4(lerp(below, c, u_over.x), 1.0);\n"
     "}\n";
 
 GLuint shader(GLenum type, const char* src) {
-    const GLuint s = glCreateShader(type == GL_VERTEX_SHADER ? GL_CG_VERTEX_SHADER_EXT : GL_CG_FRAGMENT_SHADER_EXT);
-    glShaderSource(s, 1, &src, nullptr);
-    glCompileShader(s);
-    GLint ok = 0;
-    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        char log[512] = {};
-        glGetShaderInfoLog(s, sizeof log, nullptr, log);
-        std::fprintf(stderr, "present: shader did not compile: %s\n", log);
-        return 0;
-    }
-    std::fprintf(stderr, "present: %s shader compiled\n", type == GL_VERTEX_SHADER ? "vertex" : "fragment");
+    const GLuint s = shader_cache::get(type == GL_VERTEX_SHADER, src);
+    if (!s) std::fprintf(stderr, "present: a shader did not compile\n");
     return s;
 }
 
@@ -296,12 +298,6 @@ void draw_strips() {
 
 uint64_t now_us() { return sceKernelGetProcessTimeWide(); }
 
-// The console's shader compiler's own messages (vitaGL gives glGetShaderInfoLog nothing for Cg): into the log.
-void shark_log(const char* msg, shark_log_level level, int line) {
-    const char* what = level == SHARK_LOG_ERROR ? "error" : level == SHARK_LOG_WARNING ? "warning" : "info";
-    std::fprintf(stderr, "shader compiler: %s, line %d: %s\n", what, line, msg ? msg : "");
-}
-
 bool init_gl() {
     // Memory: the game's heap is newlib's (already reserved); vitaGL gets its own pools, kept small. Its circular
     // pool (per-frame vertex and uniform data; 32 MiB by default) needs little here.
@@ -313,7 +309,7 @@ bool init_gl() {
     std::fprintf(stderr, "present: starting vitaGL\n");
     // (more video memory with the 3D on the GPU: its textures, up to 8 MiB, and the BGs' pictures, up to 12; run 25 left 72 MiB of it unused)
     vglInitWithCustomSizes(0, kW, kH, 8 * 1024 * 1024, (g_gpu3d ? 56 : 24) * 1024 * 1024, 1024 * 1024, 0, SCE_GXM_MULTISAMPLE_NONE);
-    std::fprintf(stderr, "present: vitaGL started; compiling the shaders\n");
+    std::fprintf(stderr, "present: vitaGL started\n");
     const GLuint vs = shader(GL_VERTEX_SHADER, kVertex);
     g_prog_rgba = program(vs, kFragmentRgba);
     g_prog_bgra = program(vs, kFragmentBgra);
@@ -325,7 +321,9 @@ bool init_gl() {
         if (g_prog_scaled) {
             g_scaled_rows = glGetUniformLocation(g_prog_scaled, "u_rows");
             g_scaled_by = glGetUniformLocation(g_prog_scaled, "u_by");
-            g_scaled_opacity = glGetUniformLocation(g_prog_scaled, "u_opacity");
+            g_scaled_size = glGetUniformLocation(g_prog_scaled, "u_size");
+            g_scaled_over = glGetUniformLocation(g_prog_scaled, "u_over");
+            g_scaled_under = glGetUniformLocation(g_prog_scaled, "u_under");
         } else {
             std::fprintf(stderr, "present: the scaled picture's shader failed: nearest pixels instead\n");
         }
@@ -348,18 +346,17 @@ bool init_gl() {
     std::fprintf(stderr, "present: textures written %s (strides %u, %u)\n", g_direct ? "in place" : "by glTexSubImage2D",
                  g_dir_panel.stride, g_dir_top.stride);
     if (g_compose) {
-        std::fprintf(stderr, "present: compiling the 2D composition (Cg)\n");
-        shark_install_log_cb(&shark_log);
+        std::fprintf(stderr, "present: the 2D composition's shaders\n");
         g_composer.set_source_dump("ux0:data/phantom-vita/gpu2d-");
         const uint64_t tc = now_us();
-        g_composer_ok = g_composer.init(g_flip, g_in_place, g_fast && g_dumps_left == 0);
+        g_composer_ok = g_composer.init(g_flip, g_in_place, g_fast && g_dumps_left == 0, g_extra);
         // (a dump holds the first way's pictures: composed so, then)
         std::fprintf(stderr, "present: the frame's data written %s\n", g_in_place ? "in place" : "by glTexSubImage2D");
         std::fputs(g_composer.notes().c_str(), stderr);
         if (g_composer_ok && g_gpu3d) {
             const uint64_t t3 = now_us();
             g_r3d.set_source_dump("ux0:data/phantom-vita/gpu3d-");
-            g_r3d_ok = g_r3d.init(g_flip);
+            g_r3d_ok = g_r3d.init(g_flip, g_extra);
             g_r3d.set_options(g_r3d_options);
             g_r3d.set_repeat(g_repeat);
             std::fputs(g_r3d.notes().c_str(), stderr);
@@ -379,6 +376,7 @@ bool init_gl() {
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glClearColor(0, 0, 0, 1);
+    std::fprintf(stderr, "present: %s", shader_cache::report().c_str());
     std::fprintf(stderr, "present: vitaGL up (free: ram %u KiB, cdram %u KiB)\n",
                  unsigned(vglMemFree(VGL_MEM_RAM) / 1024), unsigned(vglMemFree(VGL_MEM_VRAM) / 1024));
     return true;
@@ -436,6 +434,7 @@ int thread_main(SceSize, void*) {
                     dump_frame(d);
                 }
                 g_top_engine = d.lines.screen_swap[0] ? 0 : 1;
+                g_wide_frame = d.wide != 0;
                 have_frame = true;
             }
             glViewport(0, 0, kW, kH);
@@ -471,33 +470,46 @@ int thread_main(SceSize, void*) {
         if (have_frame && g_compose) {
             // the composition's rows: engine A's lines 0-191, B's 192-383 (GL's way up: row 0 at v = 0)
             // (the bottom screen first: the top one may lie over it)
-            for (int screen = 1; screen >= 0; screen--) {
+            pthread_mutex_lock(&g_rects_mutex);
+            const play::Rect rects[2] = {g_rects[0], g_rects[1]};
+            const float opacity = g_top_opacity;
+            const bool wide = g_wide_bottom && g_wide_frame;
+            pthread_mutex_unlock(&g_rects_mutex);
+            const int margin = g_composer.margin();
+            const float size = float(kDsW + 2 * margin);
+            // each screen's part of the texture: left, right, top, bottom
+            float part[2][4];
+            for (int screen = 0; screen < 2; screen++) {
                 const int e = screen == 0 ? g_top_engine : 1 - g_top_engine;
-                float v0 = e * 0.5f, v1 = e * 0.5f + 0.5f;
-                if (g_flip) v0 = 1.0f - v0, v1 = 1.0f - v1;
-                pthread_mutex_lock(&g_rects_mutex);
-                const play::Rect r = g_rects[screen];
-                const float opacity = screen == 0 ? g_top_opacity : 1.0f;
-                pthread_mutex_unlock(&g_rects_mutex);
+                float* p = part[screen];
+                const bool whole = screen == 1 && wide;
+                p[0] = whole ? 0.0f : margin / size, p[1] = whole ? 1.0f : (margin + kDsW) / size;
+                p[2] = e * 0.5f, p[3] = e * 0.5f + 0.5f;
+                if (g_flip) p[2] = 1.0f - p[2], p[3] = 1.0f - p[3];
+            }
+            for (int screen = 1; screen >= 0; screen--) {
+                const play::Rect r = rects[screen];
+                const float* p = part[screen];
                 GLuint prog = g_prog_rgba;
                 if (g_prog_scaled) {
                     prog = g_prog_scaled;
                     glUseProgram(prog);
-                    const float low = (v0 < v1 ? v0 : v1) * 2 * kDsH;
-                    glUniform2f(g_scaled_rows, low + 0.5f, low + kDsH - 0.5f);
-                    glUniform2f(g_scaled_by, float(r.w) / kDsW, float(r.h) / kDsH);
-                    glUniform1f(g_scaled_opacity, opacity);
+                    const float low = std::min(p[2], p[3]) * 2 * kDsH, left = p[0] * size, across = (p[1] - p[0]) * size;
+                    glUniform4f(g_scaled_rows, left + 0.5f, low + 0.5f, left + across - 0.5f, low + kDsH - 0.5f);
+                    glUniform2f(g_scaled_by, float(r.w) / across, float(r.h) / kDsH);
+                    glUniform2f(g_scaled_size, size, 2.0f * kDsH);
+                    glUniform2f(g_scaled_over, screen == 0 ? opacity : 1.0f, 0.0f);
+                    // what is under: from this rectangle's place in the texture to the display's, to the other's
+                    const play::Rect& b = rects[1];
+                    const float* q = part[1];
+                    const float su = r.w / (p[1] - p[0]) / b.w * (q[1] - q[0]), sv = r.h / (p[3] - p[2]) / b.h * (q[3] - q[2]);
+                    glUniform4f(g_scaled_under, q[0] + float(r.x - b.x) / b.w * (q[1] - q[0]) - p[0] * su,
+                                q[2] + float(r.y - b.y) / b.h * (q[3] - q[2]) - p[2] * sv, su, sv);
                     glBindTexture(GL_TEXTURE_2D, g_composer.texture());
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                 }
-                const bool blend = opacity < 1 && g_prog_scaled;
-                if (blend) {
-                    glEnable(GL_BLEND);
-                    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-                }
-                quad(prog, g_composer.texture(), r.x, r.y, r.w, r.h, v0, v1);
-                if (blend) glDisable(GL_BLEND);
+                quad(prog, g_composer.texture(), r.x, r.y, r.w, r.h, p[2], p[3], p[0], p[1]);
             }
             draw_marks();
             draw_strips();
@@ -513,6 +525,7 @@ int thread_main(SceSize, void*) {
         g_draw_us += t2 - t1;
         g_swap_us += t3 - t2;
         g_passes++;
+        if (g_presents == 300) shader_cache::good();  // (some seconds of the game drawn)
     }
 }
 
@@ -529,8 +542,16 @@ void sink_publish(void*) {
 
 }  // namespace
 
+}  // namespace present
+
+// vitaGL's own logo, turning from its start until a first picture: none (ours is on the display: ui_vita.cpp).
+extern "C" void __wrap_invoke_splashscreen() {}
+
+namespace present {
+
 void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool in_place, bool gpu3d,
-                 unsigned gpu3d_options, bool fast) {
+                 unsigned gpu3d_options, bool fast, bool wide) {
+    g_extra = wide && fast && gpu3d ? gpu2d::kWideExtra : 0;
     g_fast = fast;
     g_in_place = in_place;
     g_gpu3d = gpu3d;
@@ -549,10 +570,10 @@ void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool 
     gpu2d::set_gpu_3d(gpu3d);
 }
 
-void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity) {
+void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity, bool wide) {
     pthread_mutex_lock(&g_rects_mutex);
     g_rects[0] = top, g_rects[1] = bottom;
-    g_top_opacity = top_opacity;
+    g_top_opacity = top_opacity, g_wide_bottom = wide;
     pthread_mutex_unlock(&g_rects_mutex);
     g_scaled = true;
 }

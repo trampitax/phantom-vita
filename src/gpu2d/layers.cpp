@@ -137,11 +137,13 @@ void draw_bg(const FrameData& d, const BgSource& s, std::vector<uint32_t>& out, 
 }
 
 // SoftRenderer2D::DrawSprites, DrawSprite_Normal, DrawSprite_Rotscale and ApplySpriteMosaicX.
-void draw_sprites(const FrameData& d, int e, uint32_t* out) {
+void draw_sprites(const FrameData& d, int e, uint32_t* out, int extra) {
+    const int pitch_out = 256 + 2 * extra;
+    const bool moved = extra && e == 0 && d.wide;
     static constexpr uint8_t kWidth[16] = {8, 16, 8, 8, 16, 32, 8, 8, 32, 32, 16, 8, 64, 64, 32, 8};
     static constexpr uint8_t kHeight[16] = {8, 8, 16, 8, 16, 8, 32, 8, 32, 16, 32, 8, 64, 32, 64, 8};
     constexpr uint32_t kMosaic = 0x80000000;  // (while drawing: in the alpha byte's top bit)
-    std::memset(out, 0, 256 * 192 * sizeof(uint32_t));
+    std::memset(out, 0, size_t(pitch_out) * 192 * sizeof(uint32_t));
     const uint8_t* oam = d.oam + e * 0x400;
     const uint8_t* vram = e == 0 ? d.obj_a : d.obj_b;
     const uint32_t mask = e == 0 ? 0x3FFFF : 0x1FFFF;
@@ -181,7 +183,7 @@ void draw_sprites(const FrameData& d, int e, uint32_t* out) {
                 ypos = int((l.mosaic_line - (attr0 & 0xFF)) & 0xFF);
                 if (ypos >= bh) ypos = 0;
             }
-            uint32_t* dst = out + ln * 256;
+            uint32_t* dst = out + ln * pitch_out + extra + (moved ? d.hud.dx[key & 127] : 0);
 
             // where the line's texels are: a row of the sprite is at base + its row's offset
             uint32_t base, pitch;  // pitch: from a row of tiles (or a bitmap's row) to the next
@@ -232,23 +234,30 @@ void draw_sprites(const FrameData& d, int e, uint32_t* out) {
                     const int col = (attr1 & 0x1000) ? width - 1 - (x - xpos) : x - xpos;
                     if (const uint32_t t = texel(uint32_t(col), ty)) dst[x] = t;
                 }
+                if (moved && d.hud.sheet && size == 12 && (xpos == 0 || xpos == 192)) {
+                    // (the sheet over the whole screen goes on into the margins)
+                    for (int i = 0; i < extra; i++) {
+                        const int col = xpos ? i : 64 - extra + i;
+                        if (const uint32_t t = texel(uint32_t((attr1 & 0x1000) ? 63 - col : col), ty)) dst[xpos ? 256 + i : i - extra] = t;
+                    }
+                }
             }
         }
     }
 
     // mosaic along the line: within a run, a pixel keeps the one before it unless it breaks the run
     for (int ln = 0; ln < 192; ln++) {
-        uint32_t* dst = out + ln * 256;
+        uint32_t* dst = out + ln * pitch_out;
         if (const int mosw = engine[ln].obj_mosaic_w) {
             uint32_t latch = 0;
-            for (int x = 0; x < 256; x++) {
+            for (int x = 0; x < pitch_out; x++) {
                 const uint32_t cur = dst[x];
                 auto prio = [](uint32_t p) { return p ? (((p >> 24) & 0x7F) - 1) & 3 : 0; };
-                if (x % (mosw + 1) == 0 || !(cur & kMosaic) || !(latch & kMosaic) || prio(cur) < prio(latch)) latch = cur;
+                if (x < extra || (x - extra) % (mosw + 1) == 0 || !(cur & kMosaic) || !(latch & kMosaic) || prio(cur) < prio(latch)) latch = cur;
                 dst[x] = latch;
             }
         }
-        for (int x = 0; x < 256; x++) dst[x] &= ~kMosaic;
+        for (int x = 0; x < pitch_out; x++) dst[x] &= ~kMosaic;
     }
 }
 

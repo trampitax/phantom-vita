@@ -83,6 +83,7 @@
 #include "ui.hpp"
 #ifdef PH_GPU2D_HARNESS
 #include "gpu2d_check.hpp"
+#include "shots.hpp"
 #endif
 #ifndef __vita__
 #include "arm7_trace.hpp"
@@ -174,6 +175,11 @@ struct Args {
     bool sound = true;        // the game's sound played (Vita)
     bool sound_dump = false;  // the game's sound written to a file (desktop)
     bool play = false;      // the game played (src/play), not measured
+    bool wide = false;      // play: the game's 3D wider, for the layout over the whole display (gpu2d/wide.hpp)
+    int shots = 0;          // play with gpu2d=3, on the desktop: every so many refreshes, the display as the Vita would show it
+    bool wide_pictures() const {
+        return play && wide && gpu2d >= 3 && gpu3d >= 2 && gx_fast && gpu2d_fast && !gpu2d_flip && gpu2d_dump_every <= 0;
+    }
     int layout = 0;         // play's screens at first (play::kLayout)
     int language = 1;       // the console's: 1 English, 2 French, 5 Spanish
     bool pace = true;       // play at the DS's speed (false: as fast as it goes)
@@ -225,6 +231,8 @@ struct Args {
         else if (k == "sound_dump") sound_dump = v != 0;
         else if (k == "gpu3d_options") gpu3d_options = v;
         else if (k == "play") play = v != 0;
+        else if (k == "wide") wide = v != 0;
+        else if (k == "shots") shots = v;
         else if (k == "layout") layout = std::clamp(v, 0, play::kLayouts - 1);
         else if (k == "language") language = std::clamp(v, 0, 5);
         else if (k == "pace") pace = v != 0;
@@ -681,8 +689,14 @@ void* bench_thread(void* p) {
         static int next = 0;
         gpu2d::Sink sink;
         sink.acquire = [](void*) { return slots[next]; };
-        sink.publish = [](void*) { next = (next + 1) % 3; };
         static gpu3d::Frame frames3d[3];
+        static int shots = 0;
+        static std::string shots_prefix;
+        shots = a.shots, shots_prefix = a.out.string();
+        sink.publish = [](void*) {
+            if (shots) desktop::shot(*slots[next], frames3d[next], shots_prefix, shots);
+            next = (next + 1) % 3;
+        };
         if (a.gpu3d >= 2) sink.frame3d = [](void*) { return &frames3d[next]; };
         gpu2d::set_sink(sink);
         gpu2d::set_gpu_3d(a.gpu3d >= 2);
@@ -693,10 +707,13 @@ void* bench_thread(void* p) {
 
     phase("Creating the runtime");
     gx::set_instant(a.gx_fast && a.gx_instant, a.gx_instant >= 2);
+    // (only where ours does all the drawing: the pictures are then wider than melonDS's)
+    const bool wide = a.wide_pictures();
+    if (wide) gx::set_wide_extra(gpu2d::kWideExtra), gpu2d::set_wide_pictures(true);
     std::unique_ptr<play::PlayHost> player;
     if (a.play) {
         play::Options o;
-        o.pace = a.pace, o.layout = a.layout, o.frames = a.frames, o.state = std::move(state);
+        o.pace = a.pace, o.layout = a.layout, o.wide = wide, o.frames = a.frames, o.state = std::move(state);
         o.alive = [] { g_last_progress_ms = mono_ms(); };
         if (!script.empty())
             o.pad = [script](uint64_t frame) {
@@ -817,7 +834,7 @@ int main(int argc, char** argv) {
     a.play = fs::exists("app0:play.txt");  // (which of the two applications this is: CMakeLists.txt)
     const char* const kind = a.play ? "play" : "bench";
     if (a.play) {
-        a.gpu2d = 3, a.gpu3d = 2, a.frames = 0;
+        a.gpu2d = 3, a.gpu3d = 2, a.frames = 0, a.wide = true;
         a.language = play::system_language();
         play::pad_start();
     }
@@ -857,10 +874,11 @@ int main(int argc, char** argv) {
         // gpu2d_dump_every is set, as each costs the run a moment)
         present::set_compose(a.gpu2d_flip, a.gpu2d_dump_every > 0 ? a.gpu2d_dumps : 0,
                              a.gpu2d_dump_every > 0 ? a.gpu2d_dump_every : 300, run_file("gpu2d").string(),
-                             a.gpu2d_in_place, a.gpu3d >= 2, unsigned(a.gpu3d_options), a.gpu2d_fast);
+                             a.gpu2d_in_place, a.gpu3d >= 2, unsigned(a.gpu3d_options), a.gpu2d_fast,
+                             a.wide_pictures());
     }
     present::set_gpu3d_tests(a.gpu_profile, a.gpu3d_repeat, a.gpu3d_check);
-    if (a.play) ui::play_init(a.layout);
+    if (a.play) ui::play_init(a.layout, a.language == 5);
     else ui::init(a.gpu_display);
     if (a.sound) sound::start();
     if (!a.play) {

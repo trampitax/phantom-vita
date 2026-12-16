@@ -15,6 +15,10 @@
 
 #include "render3d_shader.hpp"
 
+#ifdef __vita__
+#include "shader_cache.hpp"
+#endif
+
 namespace gpu3d {
 
 namespace {
@@ -24,11 +28,11 @@ constexpr size_t kMaxTextureBytes = 8 * 1024 * 1024;  // of decoded textures hel
 
 GLuint shader(bool vertex, const std::string& src, std::string& error) {
 #ifdef __vita__
-    // (vitaGL takes Cg only as GL_CG_*_SHADER_EXT: see src/vita/present_gl.cpp)
-    const GLuint s = glCreateShader(vertex ? GL_CG_VERTEX_SHADER_EXT : GL_CG_FRAGMENT_SHADER_EXT);
+    const GLuint s = shader_cache::get(vertex, src);
+    if (!s) error = std::string("3D ") + (vertex ? "vertex" : "fragment") + " shader (see the log)";
+    return s;
 #else
     const GLuint s = glCreateShader(vertex ? GL_VERTEX_SHADER : GL_FRAGMENT_SHADER);
-#endif
     const char* p = src.c_str();
     glShaderSource(s, 1, &p, nullptr);
     glCompileShader(s);
@@ -42,6 +46,7 @@ GLuint shader(bool vertex, const std::string& src, std::string& error) {
         return 0;
     }
     return s;
+#endif
 }
 
 void dump(const std::string& prefix, const std::string& name, const std::string& src) {
@@ -65,7 +70,8 @@ GLuint program(Pass pass, const std::string& name, const std::string& defines, c
         (pass == Pass::Polygons ? kCgPolygonMain : pass == Pass::Ids ? kCgIdMain : kCgFinalMain);
 #else
     const std::string vertex =
-        pass == Pass::Polygons ? kGlslPolygonVertex : pass == Pass::Ids ? kGlslIdVertex : kGlslFinalVertex;
+        pass == Pass::Polygons ? kGlslPolygonVertex : pass == Pass::Ids ? kGlslIdVertex
+                               : "#version 300 es\n" + defines + kGlslFinalVertex;
     const std::string fragment = kGlslPrelude + defines + body +
         (pass == Pass::Polygons ? kGlslPolygonMain : pass == Pass::Ids ? kGlslIdMain : kGlslFinalMain);
 #endif
@@ -117,11 +123,11 @@ void nearest() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
-// A 256x192 RGBA8 picture to draw into, and its framebuffer (bound when this returns).
-GLuint target(GLuint& tex) {
+// An RGBA8 picture 192 high to draw into, and its framebuffer (bound when this returns).
+GLuint target(GLuint& tex, int width) {
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 192, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, 192, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     nearest();
     GLuint fbo = 0;
     glGenFramebuffers(1, &fbo);
@@ -130,11 +136,11 @@ GLuint target(GLuint& tex) {
     return fbo;
 }
 
-GLuint depth_buffer(GLenum format, GLenum attachment) {
+GLuint depth_buffer(GLenum format, GLenum attachment, int width) {
     GLuint rb = 0;
     glGenRenderbuffers(1, &rb);
     glBindRenderbuffer(GL_RENDERBUFFER, rb);
-    glRenderbufferStorage(GL_RENDERBUFFER, format, 256, 192);
+    glRenderbufferStorage(GL_RENDERBUFFER, format, width, 192);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, attachment, GL_RENDERBUFFER, rb);
     return rb;
 }
@@ -161,9 +167,11 @@ constexpr float kTexelIn = 0.5f;
 
 }  // namespace
 
-bool Renderer::init(bool flip) {
+bool Renderer::init(bool flip, int extra) {
     flip_ = flip;
-    const std::string flip_define = flip ? "#define FLIP_Y 1\n" : "#define FLIP_Y 0\n";
+    width_ = 256 + 2 * extra;
+    const std::string flip_define = std::string(flip ? "#define FLIP_Y 1\n" : "#define FLIP_Y 0\n") + "#define WIDTH " +
+                                    std::to_string(width_) + ".0\n";
     static const char* const modes[] = {"modulate", "decal", "toon"};
     for (int textured = 0; textured < 2; textured++) {
         for (int mode = 0; mode < 3; mode++) {
@@ -205,14 +213,14 @@ bool Renderer::init(bool flip) {
     }
 
     // the polygons' picture, with depth and stencil
-    fbo_ = target(color_);
-    depth_ = depth_buffer(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL_ATTACHMENT);
+    fbo_ = target(color_, width_);
+    depth_ = depth_buffer(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL_ATTACHMENT, width_);
     bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     // the polygon IDs and depths (edge marking), with a depth buffer of their own
-    id_fbo_ = target(id_);
-    id_depth_ = depth_buffer(GL_DEPTH_COMPONENT24, GL_DEPTH_ATTACHMENT);
+    id_fbo_ = target(id_, width_);
+    id_depth_ = depth_buffer(GL_DEPTH_COMPONENT24, GL_DEPTH_ATTACHMENT, width_);
     complete = complete && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    final_fbo_ = target(final_);
+    final_fbo_ = target(final_, width_);
     complete = complete && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (!complete) {
@@ -396,7 +404,7 @@ void Renderer::draw(const Frame& f) {
         auto put = [&](const gpu3d::Vertex& v) {
             const float w = float(v.w ? v.w : 1);
             // (half a pixel on: GL takes a pixel at its centre, melonDS's rasteriser at its corner)
-            const float x = (float(v.x) + 0.5f) / 128.0f - 1.0f, y = (float(v.y) + 0.5f) / 96.0f - 1.0f;
+            const float x = (float(v.x) + 0.5f) / (0.5f * float(width_)) - 1.0f, y = (float(v.y) + 0.5f) / 96.0f - 1.0f;
             const float z = std::max(depth_of(v.z > margin ? v.z - margin : 0), 0.0f) * 2.0f - 1.0f;
             verts_.push_back({x * w, y * w, z * w, w, float(v.r), float(v.g), float(v.b), (float(v.s) + kTexelIn) * su,
                               (float(v.t) + kTexelIn) * sv, float(alpha), float(id)});
@@ -424,7 +432,7 @@ void Renderer::draw(const Frame& f) {
     lap(stats_.textures_us);
 
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
-    glViewport(0, 0, 256, 192);
+    glViewport(0, 0, width_, 192);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_CULL_FACE);
     glDisable(GL_BLEND);
@@ -562,9 +570,9 @@ void Renderer::draw(const Frame& f) {
 }
 
 void Renderer::read(std::vector<uint32_t>& out) {
-    out.resize(256 * 192);
+    out.resize(size_t(width_) * 192);
     glBindFramebuffer(GL_FRAMEBUFFER, final_fbo_);
-    glReadPixels(0, 0, 256, 192, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+    glReadPixels(0, 0, width_, 192, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 

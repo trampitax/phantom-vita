@@ -176,9 +176,23 @@ void load4x3(s32* m, const s32* s) {
 }
 INLINE void copy_matrix(s32* to, const s32* from) { std::memcpy(to, from, 64); }
 
+// set_wide_extra
+int g_extra = 0;
+struct Wide {
+    bool matrix = false;  // the projection now is the wide one
+    bool seen = false;    // the list in progress has something drawn in it
+    bool done = false;    // the list handed over had
+    bool shown = false;   // the emulation's: the list it took last
+} wide;
+
 INLINE void update_clip(GPU3D& g) {
     if (!g.ClipMatrixDirty) return;
     g.ClipMatrixDirty = false;
+    if (g_extra) {
+        // (x scale to y scale: height to width. Orthographic ones, whose W comes from no coordinate, stay as they are)
+        const s64 across = s64(std::abs(g.ProjMatrix[0])) * (256 + 2 * g_extra), down = s64(std::abs(g.ProjMatrix[5])) * 192;
+        wide.matrix = g.ProjMatrix[11] != 0 && std::abs(across - down) * 64 < down;
+    }
     copy_matrix(g.ClipMatrix, g.ProjMatrix);
     mult4x4(g.ClipMatrix, g.PosMatrix);
 }
@@ -318,6 +332,7 @@ INLINE void project(const GPU3D& g, Vertex& v, s32& depth) {
     }
     u32 px = u32(x) + u32(w), py = u32(w) - u32(y);
     const double r = 1.0 / double(w);
+    const double across = double(px);
     // Below, n * r is within 2^-30 of n / w, which is a whole number or at least 2^-24 short of the next one: with
     // 2^-28 added, cutting the fraction off gives the integer division's result.
     constexpr double kBias = 1.0 / double(1 << 28);
@@ -342,6 +357,17 @@ INLINE void project(const GPU3D& g, Vertex& v, s32& depth) {
         }
     }
     v.FinalPosition[0] = s32((px + g.Viewport[0]) & 0x1FF);
+    if (g_extra) {
+        const bool whole = wide.matrix && g.Viewport[0] <= 16 && g.Viewport[2] >= 240;
+        if (whole) wide.seen = true, v.FinalPosition[0] = s32(u32(across * (256 + 2 * g_extra) * (r * 0.5) + kBias) & 0x1FF);
+        else {
+            // (flat and without a texture, the black round the circle a place opens from: what ends at the DS screen's edge
+            // goes on to the picture's)
+            const s32 x = v.FinalPosition[0];
+            const bool plain = ((g.TexParam >> 26) & 7) == 0 && g.ProjMatrix[11] == 0;
+            v.FinalPosition[0] = plain && x == 0 ? 0 : plain && x == 256 ? 256 + 2 * g_extra : (x + g_extra) & 0x1FF;
+        }
+    }
     v.FinalPosition[1] = s32((py + g.Viewport[3]) & 0xFF);
 
     s32 q;
@@ -499,6 +525,21 @@ void submit_polygon(GPU3D& g) {
         }
         v.Position[3] &= 0x00FFFFFF;
         project(g, v, depth[i]);
+    }
+
+    // Flat and as wide as the DS's screen, with a texture too (the dark lines over the game at a pause): as wide as the picture.
+    if (g_extra && g.ProjMatrix[11] == 0) {
+        bool left = false, right = false;
+        for (int i = 0; i < n; i++) {
+            left |= vs[i]->FinalPosition[0] <= g_extra;
+            right |= vs[i]->FinalPosition[0] >= 256 + g_extra;
+        }
+        if (left && right)
+            for (int i = 0; i < n; i++) {
+                s32& x = vs[i]->FinalPosition[0];
+                if (x == g_extra) x = 0;
+                else if (x == 256 + g_extra) x = 256 + 2 * g_extra;
+            }
     }
 
     // All on one dot of the screen and far enough: not drawn, unless the attributes ask for it.
@@ -1010,6 +1051,7 @@ INLINE void short_command(GPU3D& g, u32 cmd, u32 v) {
     case 0x50:
         delayed4(g);
         g.FlushAttributes = v & 3;
+        wide.done = wide.seen, wide.seen = false;
         if (g_instant) break;
         g.FlushRequest = 1;
         g.CycleCount = 325;
@@ -1459,6 +1501,9 @@ INLINE void write_instant(GPU3D& g, u32 cmd, u32 val) {
 
 }  // namespace
 
+void set_wide_extra(int extra) { g_extra = extra; }
+bool wide_list() { return wide.shown; }
+
 void set_instant(bool on, bool threaded) {
     g_instant = on;
     g_threaded = threaded;
@@ -1492,6 +1537,7 @@ extern "C" {
 void __real__ZN7melonDS5GPU3D6VBlankEv(melonDS::GPU3D*);
 void __wrap__ZN7melonDS5GPU3D6VBlankEv(melonDS::GPU3D* g) {
     if (gx::g_instant && g->FlushRequest) gx::meet(*g);
+    if (g->FlushRequest) gx::wide.shown = gx::wide.done;
     __real__ZN7melonDS5GPU3D6VBlankEv(g);
 }
 void __real__ZN7melonDS5GPU3D5ResetEv(melonDS::GPU3D*);

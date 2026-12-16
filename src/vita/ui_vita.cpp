@@ -5,6 +5,7 @@
 #include <psp2/display.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
 
 #include <algorithm>
 #include <atomic>
@@ -15,6 +16,7 @@
 #include "font8x8_basic.h"
 #include "present_gl.hpp"
 #include "pad.hpp"
+#include "shader_cache.hpp"
 #include "ui.hpp"
 
 namespace ui {
@@ -33,6 +35,7 @@ constexpr uint32_t kBg = 0xFF201810, kText = 0xFFE0E0E0, kDim = 0xFF909090, kAcc
 constexpr int kDsX = 40, kDsTopY = 64, kDsBottomY = 64 + 192 + 16;
 constexpr int kTextX = 340;
 bool playing = false;
+bool loading = false;           // the loading screen is up
 int play_at = 0;                // the layout
 char play_lines[4][40] = {};    // the text beside the screens
 
@@ -91,7 +94,7 @@ bool init_framebuffer() {
     return true;
 }
 
-void show_framebuffer() {
+void show_framebuffer(uint32_t* fb = ui::fb) {
     SceDisplayFrameBuf f{};
     f.size = sizeof f;
     f.base = fb;
@@ -133,6 +136,89 @@ void init(bool want_gpu) {
 
 namespace {
 
+// ---- the loading screen, from the first moment: the name, a ring of dots that turns, what it does. On a framebuffer of its own
+// until the present thread shows its first picture, and on the panel, which is what that shows. ----
+
+uint32_t* early = nullptr;  // that framebuffer
+SceUID loading_thread = -1;
+std::atomic<bool> loading_stop{false};
+bool loading_spanish = false;
+
+void both(void (*draw)(int), int arg) {
+    uint32_t* const panel = fb;
+    for (uint32_t* to : {early, panel}) {
+        fb = to;
+        draw(arg);
+    }
+    fb = panel;
+}
+
+void centred(int y, int scale, uint32_t c, const char* s) { text((kW - int(std::strlen(s)) * 8 * scale) / 2, y, scale, c, s); }
+
+void draw_loading(int) {
+    fill(0, 0, kW, kH, kBg);
+    centred(150, 5, kAccent, "Phantom Hourglass");
+    centred(400, 2, kText, loading_spanish ? "Cargando..." : "Loading...");
+}
+
+void draw_first_time(int) {
+    centred(440, 2, kDim, loading_spanish ? "Preparando la imagen: solo tarda asi la primera vez"
+                                          : "Preparing the picture: only the first time takes this long");
+}
+
+void draw_ring(int step) {
+    static constexpr int kX[8] = {0, 28, 40, 28, 0, -28, -40, -28}, kY[8] = {-40, -28, 0, 28, 40, 28, 0, -28};
+    for (int i = 0; i < 8; i++) {
+        const int age = (step - i) & 7;  // 0: the brightest
+        const int part = 256 - age * 30;
+        uint32_t c = 0xFF000000;
+        for (int k = 0; k < 24; k += 8) {
+            const int from = (kBg >> k) & 0xFF, to = (kAccent >> k) & 0xFF;
+            c |= uint32_t(from + (to - from) * part / 256) << k;
+        }
+        for (int y = -8; y <= 8; y++) {
+            int half = 0;
+            while ((half + 1) * (half + 1) + y * y <= 72) half++;
+            if (y * y <= 72) fill(kW / 2 + kX[i] - half, 300 + kY[i] + y, half * 2 + 1, 1, c);
+        }
+    }
+}
+
+int loading_main(SceSize, void*) {
+    bool said = false;
+    for (int step = 0; !loading_stop; step++) {
+        if (!said && shader_cache::compiling()) said = true, both(draw_first_time, 0);
+        both(draw_ring, step);
+        dirty = true;
+        keep_awake();
+        sceKernelDelayThread(90 * 1000);
+    }
+    return 0;
+}
+
+void play_draw();
+
+void loading_begin(bool spanish) {
+    loading_spanish = spanish;
+    uint32_t* const panel = fb;
+    if (init_framebuffer()) early = fb;
+    fb = panel;
+    both(draw_loading, 0);
+    both(draw_ring, 0);
+    if (early) show_framebuffer(early);
+    loading = true;
+    loading_thread = sceKernelCreateThread("loading", &loading_main, 0x10000100 - 8, 64 * 1024, 0, 0, nullptr);
+    if (loading_thread >= 0) sceKernelStartThread(loading_thread, 0, nullptr);
+}
+
+void loading_end() {
+    loading_stop = true;
+    if (loading_thread >= 0) sceKernelWaitThreadEnd(loading_thread, nullptr, nullptr);
+    loading = false;
+    fill(0, 0, kW, kH, kBg);
+    play_draw();
+}
+
 void play_draw() {
     const play::Rect& r = play::kLayout[play_at].text;
     const bool wide = r.w > r.h;
@@ -155,16 +241,18 @@ void play_draw() {
 
 }  // namespace
 
-void play_init(int layout) {
+void play_init(int layout, bool spanish) {
     playing = true;
     play_at = layout;
     fb = static_cast<uint32_t*>(std::malloc(size_t(kPitch) * kH * 4));
     if (!fb) return;
-    fill(0, 0, kW, kH, kBg);
-    play_draw();
-    present::set_screens(play::kLayout[layout].top, play::kLayout[layout].bottom, play::kLayout[layout].top_opacity);
-    gpu = present::start(fb, &dirty);
+    uint32_t* const panel = fb;  // (the loading screen's thread draws through fb, on two pictures)
+    loading_begin(spanish);
+    present::set_screens(play::kLayout[layout].top, play::kLayout[layout].bottom, play::kLayout[layout].top_opacity,
+                         play::kLayout[layout].over);
+    gpu = present::start(panel, &dirty);
     if (!gpu) {
+        loading_end();
         if (init_framebuffer()) fill(0, 0, kW, kH, kBg), text(40, 40, 2, kAccent, "vitaGL did not start: see the log");
         show_framebuffer();
     }
@@ -173,15 +261,16 @@ void play_init(int layout) {
 
 void play_layout(int layout) {
     play_at = layout;
-    fill(0, 0, kW, kH, kBg);
-    play_draw();
-    present::set_screens(play::kLayout[layout].top, play::kLayout[layout].bottom, play::kLayout[layout].top_opacity);
+    if (!loading) fill(0, 0, kW, kH, kBg), play_draw();
+    present::set_screens(play::kLayout[layout].top, play::kLayout[layout].bottom, play::kLayout[layout].top_opacity,
+                         play::kLayout[layout].over);
 }
 
 void play_marks(const play::Mark* marks, int count) { present::set_marks(marks, count); }
 
 void play_text(int l, const char* s) {
     if (l < 0 || l >= 4 || std::strcmp(play_lines[l], s) == 0) return;
+    if (loading) return void(std::snprintf(play_lines[l], sizeof play_lines[l], "%s", s));
     const play::Rect& r = play::kLayout[play_at].text;
     const bool wide = r.w > r.h;
     fill(wide ? r.x + (l % 2) * 480 : r.x, r.y + (wide ? l / 2 : l) * 28, wide ? 464 : r.w, 16, kBg);
@@ -192,7 +281,12 @@ void play_text(int l, const char* s) {
 std::string report() { return gpu ? present::report() : std::string("display: framebuffer, CPU blit\n"); }
 
 void status(const char* s) {
-    if (playing) return play_text(1, s);
+    if (playing) {
+        // (the phases of the start are the log's: the loading screen goes with the game's first refresh, or a failure)
+        if (loading && *s && std::strncmp(s, "Failed", 6) && std::strncmp(s, "Stuck", 5)) return;
+        if (loading) loading_end();
+        return play_text(1, s);
+    }
     line(0, 2, kText, s);
     dirty = true;
     keep_awake();

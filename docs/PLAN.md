@@ -737,6 +737,31 @@ than it should be, until the 3D is drawn wide), and the top one, the map, over i
 `# screens` lines: both through the title, the whole display once in the game, both again in the shop's scene. Not yet run on the Vita.
 Next: the real wide picture, by upstream's way (PH-PORT.md, "Widescreen test").
 
+**The wide picture.** In the layout over the whole display the game is seen wider instead of stretched: 336 x 192 (1.75; the
+display is 1.765), 40 pixels more on each side (`src/gpu2d/wide.hpp`).
+
+- The game's own projection and culling are made wide by upstream's `ph::set_wide_extra`, on while that layout is shown. Our geometry
+  engine (`src/gx`) knows the wide projection by its proportions and gives positions over 336; whatever else is drawn (the title, flat
+  pictures) keeps the DS's 256 in the middle. Flat pieces that reach the DS screen's edge, the black round the circle a place opens from,
+  go on to the new one.
+- The 3D and the 2D pictures are 336 wide always; which part is shown is decided frame by frame (`FrameData::wide`). Menus, the map and
+  the title are still the DS's 256, stretched.
+- The 2D lies in the middle. Sprites along the top or bottom at a side (hearts, Menu) go out to it; small ones in the middle go as the
+  3D under them does, unless a message or the pause is up. The pause's dark lines, sprites all over the screen, are repeated in the margins.
+- Touches (`wide_touch`): the world itself takes them squeezed into 256, as the game projects it; what is 2D, where it is drawn.
+- melonDS cannot draw such a picture, so none of it is checked against it. `--set play=1 --set gpu2d=3 --set gpu3d=2 --set wide=1 --set
+  shots=N` on the PC writes the display as the Vita would show it (`src/desktop/shots.cpp`). Looked at so: the village, the shop, a
+  message, the pause, the map, the collection. Without it engine A is exact as before.
+- On the Vita `wide=0` in `play.cfg` goes back to the stretched picture.
+
+**The map was opaque on the Vita.** It was blended over the game by the GPU; why that did nothing there was not found. Both screens are in
+one texture, so the shader that draws the map now reads what is under it and mixes the two.
+
+**The start.** Some half a minute with nothing but a logo: the shaders compiling. Now a loading screen is up from the first moment
+(`src/vita/ui_vita.cpp`), on a framebuffer of its own until vitaGL shows its first picture (vitaGL's logo is left out, by `--wrap`), and
+the compiled shaders are kept on the card (`src/vita/shader_cache.cpp`, `ux0:data/phantom-vita/shaders/`), by their source's hash. If
+a start ends before they have drawn some seconds of the game, the next one throws them away and compiles again. Not yet run on the Vita.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

@@ -15,6 +15,10 @@
 
 #include "compose_shader.hpp"
 
+#ifdef __vita__
+#include "shader_cache.hpp"
+#endif
+
 namespace gpu2d {
 
 // What a line's BG mode makes each BG (as the shaders' bg_kind): 0 nothing, 1 text, 2 affine, 3 extended, 4 large,
@@ -116,11 +120,11 @@ std::string defines(bool flip) {
 
 GLuint shader(bool vertex, const std::string& src, std::string& error) {
 #ifdef __vita__
-    // (vitaGL takes Cg only as GL_CG_*_SHADER_EXT: see src/vita/present_gl.cpp)
-    const GLuint s = glCreateShader(vertex ? GL_CG_VERTEX_SHADER_EXT : GL_CG_FRAGMENT_SHADER_EXT);
+    const GLuint s = shader_cache::get(vertex, src);
+    if (!s) error = std::string(vertex ? "vertex" : "fragment") + " shader (see the log)";
+    return s;
 #else
     const GLuint s = glCreateShader(vertex ? GL_VERTEX_SHADER : GL_FRAGMENT_SHADER);
-#endif
     const char* p = src.c_str();
     glShaderSource(s, 1, &p, nullptr);
     glCompileShader(s);
@@ -134,6 +138,7 @@ GLuint shader(bool vertex, const std::string& src, std::string& error) {
         return 0;
     }
     return s;
+#endif
 }
 
 void dump(const std::string& prefix, const char* name, const std::string& src) {
@@ -327,12 +332,14 @@ void draw(const std::vector<Composer::Vertex>& v) {
 
 }  // namespace
 
-bool Composer::init(bool flip, bool in_place, bool fast) {
+bool Composer::init(bool flip, bool in_place, bool fast, int extra) {
+    extra_ = fast ? extra : 0;
     if (fast) {
         std::string why;
-        if (!fast_.init(flip, dump_prefix_, why, notes_)) {
+        if (!fast_.init(flip, extra_, dump_prefix_, why, notes_)) {
             fast_.shutdown();
             notes_ += "gpu2d: the fast composition is not to be had (" + why + "): the first way\n";
+            extra_ = 0;
             while (glGetError() != GL_NO_ERROR) {}
         }
     }
@@ -408,9 +415,8 @@ void Composer::shutdown() {
     glDeleteTextures(4, bg_);
     glDeleteFramebuffers(2, kept_fbo_);
     glDeleteTextures(2, kept_);
-    glDeleteFramebuffers(1, &both_fbo_);
-    glDeleteTextures(1, &both_);
-    both_ = both_fbo_ = 0;
+    for (unsigned* f : {&both_fbo_, &spread_fbo_, &middle_fbo_}) glDeleteFramebuffers(1, f), *f = 0;
+    for (unsigned* t : {&both_, &spread_, &middle_}) glDeleteTextures(1, t), *t = 0;
     for (int i = 0; i < 2; i++) kept_[i] = kept_fbo_[i] = 0, kept_frame_[i] = 0;
     glDeleteProgram(program_);
     glDeleteProgram(sprite_program_);
@@ -444,32 +450,37 @@ void Composer::upload(const FrameData& d) {
 #endif
 }
 
+namespace {
+void make(unsigned& texture, unsigned& fbo, int width, int height) {
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    nearest();
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+}
+}  // namespace
+
 // The two screens' 3D (FrameData::captured). What is shown of engine B is the last of A's pictures made for that screen: the one
 // captured the frame before, or an older one if that frame was never composed. (It has A's master brightness, not B's: in a fade
 // a step behind.)
 void Composer::captures(const FrameData& d) {
     if (!d.captured) return;
     const int screen = d.lines.screen_swap[0] ? 1 : 0;
+    const int width = 256 + 2 * extra_;
+    const unsigned whole = extra_ ? spread_ : color_;
     if (!both_) {
-        auto make = [](unsigned& texture, unsigned& fbo, int height) {
-            glGenTextures(1, &texture);
-            glBindTexture(GL_TEXTURE_2D, texture);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-            nearest();
-            glGenFramebuffers(1, &fbo);
-            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
-        };
-        for (int i = 0; i < 2; i++) make(kept_[i], kept_fbo_[i], 192);
-        make(both_, both_fbo_, 384);
+        for (int i = 0; i < 2; i++) make(kept_[i], kept_fbo_[i], width, 192);
+        make(both_, both_fbo_, width, 384);
     }
-    const FastComposer::Strip keep = {color_, 0.0f, 0.5f, 0, 192};
-    fast_.copy(&keep, 1, kept_fbo_[screen], 192);
+    const FastComposer::Strip keep = {whole, 0.0f, 0.5f, 0, 192};
+    fast_.copy(&keep, 1, kept_fbo_[screen], width, 192);
     kept_frame_[screen] = d.frame;
     const uint64_t other = kept_frame_[1 - screen];
     if (d.shows_capture && other && other < d.frame && d.frame - other < 60) {
-        const FastComposer::Strip strips[2] = {{color_, 0.0f, 0.5f, 0, 192}, {kept_[1 - screen], 0.0f, 1.0f, 192, 384}};
-        fast_.copy(strips, 2, both_fbo_, 384);
+        const FastComposer::Strip strips[2] = {{whole, 0.0f, 0.5f, 0, 192}, {kept_[1 - screen], 0.0f, 1.0f, 192, 384}};
+        fast_.copy(strips, 2, both_fbo_, width, 384);
         shown_both_ = true;
     }
 }
@@ -477,11 +488,25 @@ void Composer::captures(const FrameData& d) {
 void Composer::compose(const FrameData& d, unsigned tex3d) {
     shown_both_ = false;
     if (fast_.ready() && FastComposer::supports(d)) {
-        fast_.compose(d, tex3d, fbo_);
+        slow_ = false;
+        if (extra_ && !spread_) make(spread_, spread_fbo_, fast_.width(), 384);
+        fast_.compose(d, tex3d, extra_ ? spread_fbo_ : fbo_);
         captures(d);
         return;
     }
+    slow_ = true;
     slow_frames_++;
+    if (extra_ && d.gpu3d) {
+        if (!middle_) make(middle_, middle_fbo_, 256, 192);
+        const float edge = float(extra_) / float(fast_.width());
+        const FastComposer::Strip strip = {tex3d, 0.0f, 1.0f, 0, 192, edge, 1.0f - edge};
+        glDisable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        glEnableVertexAttribArray(0);
+        glEnableVertexAttribArray(1);
+        fast_.copy(&strip, 1, middle_fbo_, 256, 192);
+        tex3d = middle_;
+    }
     upload(d);
     glViewport(0, 0, 256, 384);
     glDisable(GL_BLEND);
@@ -541,9 +566,10 @@ void Composer::compose(const FrameData& d, unsigned tex3d) {
 }
 
 void Composer::read(std::vector<uint32_t>& out) {
-    out.resize(256 * 384);
-    glBindFramebuffer(GL_FRAMEBUFFER, shown_both_ ? both_fbo_ : fbo_);
-    glReadPixels(0, 0, 256, 384, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+    const int width = 256 + 2 * margin();
+    out.resize(size_t(width) * 384);
+    glBindFramebuffer(GL_FRAMEBUFFER, shown_both_ ? both_fbo_ : margin() ? spread_fbo_ : fbo_);
+    glReadPixels(0, 0, width, 384, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     // RGBA bytes to melonDS's 0xAARRGGBB
     for (uint32_t& p : out) {

@@ -117,7 +117,7 @@ vec4 final_pixel(vec2 uv, vec4 lr, vec4 ud, vec2 pix) {
 #if EDGES
     vec4 me = id_at(uv);
     vec4 n0 = MIX(id_at(lr.xy), u_clear, step(pix.x, 1.0));
-    vec4 n1 = MIX(id_at(lr.zw), u_clear, step(255.0, pix.x));
+    vec4 n1 = MIX(id_at(lr.zw), u_clear, step(WIDTH - 1.0, pix.x));
     vec4 n2 = MIX(id_at(ud.xy), u_clear, step(pix.y, 1.0));
     vec4 n3 = MIX(id_at(ud.zw), u_clear, step(191.0, pix.y));
     float id = max(me.x - 64.0, 0.0);
@@ -235,8 +235,9 @@ void main(float2 v_st : TEXCOORD0, float2 v_id : TEXCOORD1, float4 wpos : WPOS, 
 }
 )";
 
-// The final pass: one triangle over the picture. (FLIP_Y: the targets' rows stored the other way up.)
-inline constexpr const char* kGlslFinalVertex = R"(#version 300 es
+// The final pass: one triangle over the picture. (FLIP_Y: the targets' rows stored the other way up. WIDTH: the
+// picture's.)
+inline constexpr const char* kGlslFinalVertex = R"(
 in vec2 a_pos;
 out vec2 v_uv;
 out vec4 v_lr;
@@ -245,9 +246,9 @@ out vec2 v_pix;
 void main() {
     gl_Position = vec4(a_pos, 0.0, 1.0);
     vec2 uv = a_pos * 0.5 + 0.5;
-    v_pix = uv * vec2(256.0, 192.0);
+    v_pix = uv * vec2(WIDTH, 192.0);
     v_uv = uv;
-    v_lr = vec4(uv.x - 1.0 / 256.0, uv.y, uv.x + 1.0 / 256.0, uv.y);
+    v_lr = vec4(uv.x - 1.0 / WIDTH, uv.y, uv.x + 1.0 / WIDTH, uv.y);
     v_ud = vec4(uv.x, uv.y - 1.0 / 192.0, uv.x, uv.y + 1.0 / 192.0);
 }
 )";
@@ -264,14 +265,14 @@ void main(float2 a_pos, float4 out gl_Position : POSITION, float2 out v_uv : TEX
           float4 out v_ud : TEXCOORD2, float2 out v_pix : TEXCOORD3) {
     gl_Position = float4(a_pos, 0.0, 1.0);
     float2 uv = a_pos * 0.5 + 0.5;
-    v_pix = uv * float2(256.0, 192.0);
+    v_pix = uv * float2(WIDTH, 192.0);
     float down = 1.0 / 192.0;
 #if FLIP_Y
     uv.y = 1.0 - uv.y;
     down = -down;
 #endif
     v_uv = uv;
-    v_lr = float4(uv.x - 1.0 / 256.0, uv.y, uv.x + 1.0 / 256.0, uv.y);
+    v_lr = float4(uv.x - 1.0 / WIDTH, uv.y, uv.x + 1.0 / WIDTH, uv.y);
     v_ud = float4(uv.x, uv.y - down, uv.x, uv.y + down);
 }
 )";

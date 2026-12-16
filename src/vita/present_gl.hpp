@@ -25,9 +25,10 @@ namespace present {
 // gpu3d (GPU step 3): the 3D drawn on the GPU too (gpu3d::Renderer), from each frame's recorded 3D (gpu2d::set_gpu_3d:
 // this sets it), in place of melonDS's software 3D.
 // fast: see gpu2d::Composer::init (off while there are dumps to write).
+// wide: the pictures with the margins of gpu2d/wide.hpp.
 // gpu3d_options: gpu3d::Renderer::set_options (to see what costs what).
 void set_compose(bool flip, int dumps = 0, int every = 300, std::string dump_prefix = {}, bool in_place = true,
-                 bool gpu3d = false, unsigned gpu3d_options = 0, bool fast = true);
+                 bool gpu3d = false, unsigned gpu3d_options = 0, bool fast = true, bool wide = false);
 
 // With gpu3d, before start. profile: one frame in `profile` timed part by part (glFinish after each), 0 none.
 // repeat: a 3D picture that has not changed is not drawn again (gpu3d::Renderer::set_repeat). check: one frame in
@@ -41,8 +42,9 @@ bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty);
 
 // Where the DS's screens go, before start or while running: at sizes that are not whole multiples, each DS pixel with
 // its edges blended over one of the display's, no more. (The bench's: both at 1x.) With set_compose.
-// The top one is drawn over the bottom one, as opaque as top_opacity says (1: entirely).
-void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity = 1);
+// The top one is drawn over the bottom one, as opaque as top_opacity says (1: entirely). wide: a bottom screen whose picture is a
+// wide one (FrameData::wide) is shown whole; else the DS's 256 pixels of it.
+void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity = 1, bool wide = false);
 
 // Parts of the panel drawn over the screens too, where they are in it, half transparent: text with no room beside them.
 constexpr int kMostStrips = 4;

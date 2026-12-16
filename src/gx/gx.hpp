@@ -58,6 +58,12 @@ bool run_dma(melonDS::DMA& d);
 // (for callers that see neither class whole)
 melonDS::GPU3D* engine(melonDS::NDS& n);
 
+// The wide picture (src/gpu2d/wide.hpp): `extra` pixels more on each side, the DS's 256 in the middle, for what is drawn in a
+// projection made that much wider (known by its proportions) over the whole screen. Set before the runtime is created.
+void set_wide_extra(int extra);
+// Whether the list last shown had any such.
+bool wide_list();
+
 // What the commands came to since the start (for choosing what to make faster).
 struct Counts {
     uint64_t runs = 0, stall_runs = 0, theirs = 0;  // with words in the stall queue; left to melonDS's ExecuteCommand

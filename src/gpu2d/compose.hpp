@@ -31,7 +31,9 @@ public:
     // through glTexSubImage2D.
     // fast: frames composed by FastComposer (fast.hpp) where it can, the rest (and all, if it does not start) by the
     // passes above.
-    bool init(bool flip = false, bool in_place = true, bool fast = true);
+    // extra: with the fast way, the picture that many pixels wider on each side (wide.hpp), and tex3d with it. What the first way
+    // composes is 256 wide all the same: margin().
+    bool init(bool flip = false, bool in_place = true, bool fast = true, int extra = 0);
     const FastComposer::Stats& fast_stats() const { return fast_.stats(); }
     uint64_t slow_frames() const { return slow_frames_; }
     // Where a shader that does not compile is written, as given to the compiler (prefix + its pass + ".txt").
@@ -44,8 +46,9 @@ public:
     // be done with the last composition (glFinish). Leaves the default framebuffer bound. tex3d: with d.gpu3d, the
     // 3D layer (gpu3d::Renderer::texture()), else d.out3d.
     void compose(const FrameData& d, unsigned tex3d = 0);
-    unsigned texture() const { return shown_both_ ? both_ : color_; }
-    // The desktop: the composed pixels, as melonDS's (0xAARRGGBB), 256 per line, 384 lines.
+    unsigned texture() const { return shown_both_ ? both_ : slow_ || !extra_ ? color_ : spread_; }
+    int margin() const { return slow_ ? 0 : extra_; }  // of the last: so many pixels on each side of the DS's 256
+    // The desktop: the composed pixels, as melonDS's (0xAARRGGBB), 256 + 2 * margin() per line, 384 lines.
     void read(std::vector<uint32_t>& out);
     // Every picture of the last composition, as glReadPixels gives it (RGBA bytes, 256x384 each), one after another
     // in kTargetNames' order: to set a frame composed on the Vita beside the desktop's (tools/gpu2d_replay).
@@ -68,6 +71,11 @@ public:
 private:
     void upload(const FrameData& d);
     void captures(const FrameData& d);
+
+    int extra_ = 0;
+    bool slow_ = false;  // the last one composed the first way
+    unsigned spread_ = 0, spread_fbo_ = 0;  // the fast way's picture, with the margins
+    unsigned middle_ = 0, middle_fbo_ = 0;  // the 3D without them, for the first way
 
     // FrameData::captured: engine A's last picture on each screen (by FrameLines::screen_swap), and which frame it was
     unsigned kept_[2] = {}, kept_fbo_[2] = {};

@@ -30,6 +30,7 @@ namespace play {
 struct Options {
     bool pace = true;
     int layout = 0;
+    bool wide = false;                // the game seen wider in the layouts that lie over the whole display (gpu2d/wide.hpp)
     uint64_t frames = 0;              // stop after so many (0: never)
     std::vector<uint8_t> state;       // a save state to begin from (the desktop's checks)
     std::function<Pad(uint64_t)> pad; // in place of the console's controls (the desktop's checks)

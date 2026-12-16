@@ -10,6 +10,7 @@
 
 #include "gx.hpp"
 #include "ph_pad_hooks.hpp"
+#include "ph_hooks.hpp"
 #include "ph_warp.hpp"
 #include "renderer.hpp"
 #include "ui.hpp"
@@ -95,7 +96,18 @@ void PlayHost::input() {
         std::snprintf(buf, sizeof buf, "# screens %d at %.1f s\n", at, (last_ - start_) / 1000);
         keeper_.log(buf);
     }
+    const bool message = rt_->peek32(0x027E0C6C) & 0xFF;
+    if (o_.wide) {
+        const bool wide = kLayout[shown_].over;
+        ph::set_wide_extra(wide ? gpu2d::kWideExtra : 0);
+        gpu2d::wide_layout(wide, message);
+    }
+    const gpu2d::Hud* const hud = gpu2d::wide_hud();
+    moves_.set_wide(hud ? 256.0f / (256 + 2 * gpu2d::kWideExtra) : 1.0f);
     Pad p = o_.pad ? o_.pad(frames_) : pad_read(shown_);
+    // (a finger's place comes as if the 256 pixels went over the whole display)
+    if (p.touching && hud)
+        p.tx = gpu2d::wide_touch(*hud, gpu2d::wide_flat(), (p.tx + 0.5f) * (256 + 2 * gpu2d::kWideExtra) / 256 - gpu2d::kWideExtra, p.ty + 0.5f);
     uint32_t held = p.buttons;
     uint32_t pressed = held & ~held_;
     held_ = held;

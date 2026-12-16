@@ -110,7 +110,7 @@ add_custom_command(OUTPUT ${PH_ARM7_NONE}
 set_source_files_properties(${PH_ARM7_SRC} ${PH_ARM7_NONE} PROPERTIES COMPILE_OPTIONS "-fwrapv;-w")
 
 add_executable(ph_bench
-  ${PH_ARM7_SRC} src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/arm9/calls.cpp src/arm9/memory.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp
+  ${PH_ARM7_SRC} src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/arm9/calls.cpp src/arm9/memory.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp src/gpu2d/wide.cpp
   src/play/play_host.cpp src/play/keeper.cpp src/play/moves.cpp ${PH_SRC}/ph_actions.cpp ${PH_SRC}/ph_aim.cpp ${NTR_ENGINE_SRC}/item_aim.cpp ${NTR_ENGINE_SRC}/stroke.cpp ${NTR_ENGINE_SRC}/touch_seq.cpp
   ${PH_SRC}/ph_game.cpp ${PH_SRC}/ph_hooks.cpp ${PH_SRC}/ph_pad_hooks.cpp ${PH_SRC}/ph_text.cpp
   ${PH_SRC}/ph_warp.cpp ${PH_SRC}/ph_temple.cpp ${PH_HD_FONT_SRC})
@@ -161,7 +161,7 @@ endforeach()
 
 if(VITA)
   include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
-  target_sources(ph_bench PRIVATE src/vita/ui_vita.cpp src/vita/present_gl.cpp src/vita/sound_vita.cpp src/vita/pad_vita.cpp src/vita/melon_sync_vita.cpp
+  target_sources(ph_bench PRIVATE src/vita/ui_vita.cpp src/vita/present_gl.cpp src/vita/shader_cache.cpp src/vita/sound_vita.cpp src/vita/pad_vita.cpp src/vita/melon_sync_vita.cpp
     src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp)
   target_include_directories(ph_bench PRIVATE src/vita src/gpu3d)
   # melonDS's semaphores and mutexes on the kernel's objects (src/vita/melon_sync_vita.cpp), in place of upstream's.
@@ -181,6 +181,7 @@ if(VITA)
       )
     target_link_options(ph_bench PRIVATE "-Wl,--wrap=${sym}")
   endforeach()
+  target_link_options(ph_bench PRIVATE "-Wl,--wrap=invoke_splashscreen")
   # vitaGL (LGPL-3.0) and what it needs: shaders are compiled on the console (libshacccg.suprx, which DSVita needs too).
   target_link_libraries(ph_bench PRIVATE vitaGL vitashark SceShaccCgExt mathneon SceShaccCg_stub SceGxm_stub
     SceKernelDmacMgr_stub SceCommonDialog_stub SceAppMgr_stub SceIme_stub)
@@ -223,7 +224,7 @@ endif()
 if(NOT VITA)
   # The desktop harness of GPU step 2 (docs/PLAN.md): with gpu2d=2 the bench composes each frame's 2D on the GPU
   # (GLES 3.0 with no window, through EGL) and compares it with melonDS's picture.
-  target_sources(ph_bench PRIVATE src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/desktop/gl_headless.cpp src/desktop/gpu2d_check.cpp src/desktop/arm7_trace.cpp src/desktop/gx_trace.cpp src/desktop/spu_trace.cpp
+  target_sources(ph_bench PRIVATE src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/desktop/gl_headless.cpp src/desktop/gpu2d_check.cpp src/desktop/shots.cpp src/desktop/arm7_trace.cpp src/desktop/gx_trace.cpp src/desktop/spu_trace.cpp
     src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp)
   target_include_directories(ph_bench PRIVATE src/desktop)
   target_compile_definitions(ph_bench PRIVATE PH_GPU2D_HARNESS=1)
@@ -235,7 +236,7 @@ if(NOT VITA)
   target_include_directories(arm7_fuzz PRIVATE src/arm7)
   target_compile_options(arm7_fuzz PRIVATE -O2 -fwrapv)
   target_link_libraries(arm7_fuzz PRIVATE melonds_core ntr_runtime melonds_core ntr_common)
-  add_executable(gpu2d_replay src/desktop/gpu2d_replay.cpp src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/desktop/gl_headless.cpp)
+  add_executable(gpu2d_replay src/desktop/gpu2d_replay.cpp src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/gpu2d/wide.cpp src/desktop/gl_headless.cpp)
   target_include_directories(gpu2d_replay PRIVATE src/gpu2d src/desktop)
   target_link_libraries(gpu2d_replay PRIVATE EGL GLESv2)
 endif()

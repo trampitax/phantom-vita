@@ -15,29 +15,32 @@
 #include "compose.hpp"
 #include "fast_shader.hpp"
 
+#ifdef __vita__
+#include "shader_cache.hpp"
+#endif
+
 namespace gpu2d {
 
 namespace {
 
 GLuint shader(bool vertex, const std::string& src) {
 #ifdef __vita__
-    const GLuint s = glCreateShader(vertex ? GL_CG_VERTEX_SHADER_EXT : GL_CG_FRAGMENT_SHADER_EXT);
+    const GLuint s = shader_cache::get(vertex, src);
+    return s;
 #else
     const GLuint s = glCreateShader(vertex ? GL_VERTEX_SHADER : GL_FRAGMENT_SHADER);
-#endif
     const char* p = src.c_str();
     glShaderSource(s, 1, &p, nullptr);
     glCompileShader(s);
     GLint ok = 0;
     glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
     if (ok) return s;
-#ifndef __vita__
     char log[2048] = {};
     glGetShaderInfoLog(s, sizeof log, nullptr, log);
     std::fprintf(stderr, "gpu2d fast shader: %s\n", log);
-#endif
     glDeleteShader(s);
     return 0;
+#endif
 }
 
 GLuint program(const char* name, const char* defines, const char* body, const std::string& dump_prefix,
@@ -102,11 +105,12 @@ bool shows_layers(int e, const EngineLine& l) { return l.powered && !l.forced_bl
 
 }  // namespace
 
-bool FastComposer::init(bool flip, const std::string& dump_prefix, std::string& error, std::string& notes) {
+bool FastComposer::init(bool flip, int extra, const std::string& dump_prefix, std::string& error, std::string& notes) {
     if (flip) {
         error = "not with gpu2d_flip";
         return false;
     }
+    extra_ = extra, width_ = 256 + 2 * extra;
     copy_ = program("fast-copy", "#define CLIP 0\n", kFastCopyBody, dump_prefix, error, notes);
     if (copy_) clip_ = program("fast-clip", "#define CLIP 1\n", kFastCopyBody, dump_prefix, error, notes);
     const GLuint m = clip_ ? program("fast-merge", "", kFastMergeBody, dump_prefix, error, notes) : 0;
@@ -119,7 +123,7 @@ bool FastComposer::init(bool flip, const std::string& dump_prefix, std::string& 
     for (int i = 0; i < 4; i++) {
         glGenTextures(1, &bg_[i]);
         glBindTexture(GL_TEXTURE_2D, bg_[i]);
-        image(256, 384, nullptr);
+        image(width_, 384, nullptr);
         filter(GL_CLAMP_TO_EDGE);
         glGenFramebuffers(1, &bg_fbo_[i]);
         glBindFramebuffer(GL_FRAMEBUFFER, bg_fbo_[i]);
@@ -130,10 +134,10 @@ bool FastComposer::init(bool flip, const std::string& dump_prefix, std::string& 
         }
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    obj_pixels_.assign(256 * 384, 0);
+    obj_pixels_.assign(size_t(width_) * 384, 0);
     glGenTextures(1, &obj_);
     glBindTexture(GL_TEXTURE_2D, obj_);
-    image(256, 384, obj_pixels_.data());
+    image(width_, 384, obj_pixels_.data());
     filter(GL_CLAMP_TO_EDGE);
     glGenTextures(1, &out3d_);
     glBindTexture(GL_TEXTURE_2D, out3d_);
@@ -230,7 +234,8 @@ void FastComposer::sprites(const FrameData& d) {
         uint8_t mosaic[192];
         for (int v = 0; v < 192; v++) mosaic[v] = (e == 0 ? d.lines.a : d.lines.b)[v].obj_mosaic_w;
         if (h.drawn && h.vram == vram && h.ext == ext && !std::memcmp(h.oam, oam, sizeof h.oam) &&
-            !std::memcmp(h.palette, pal, sizeof h.palette) && !std::memcmp(h.mosaic, mosaic, sizeof mosaic)) {
+            !std::memcmp(h.palette, pal, sizeof h.palette) && !std::memcmp(h.mosaic, mosaic, sizeof mosaic) && h.wide == d.wide &&
+            (e || !d.wide || !std::memcmp(h.hud.dx, d.hud.dx, sizeof h.hud.dx))) {
             bool same = true;  // (the line sprite mosaic holds counts only with mosaic: any sprite's)
             bool any_mosaic = false;
             for (int i = 0; i < 128; i++) any_mosaic |= (oam[i * 8 + 1] & 0x10) != 0;
@@ -247,14 +252,16 @@ void FastComposer::sprites(const FrameData& d) {
         std::memcpy(h.palette, pal, sizeof h.palette);
         std::memcpy(h.mosaic, mosaic, sizeof mosaic);
         std::memcpy(h.lines, lines, sizeof h.lines);
-        draw_sprites(d, e, obj_pixels_.data() + e * 256 * 192);
+        h.wide = d.wide;
+        h.hud = d.hud;
+        draw_sprites(d, e, obj_pixels_.data() + e * width_ * 192, extra_);
         stats_.sprites_drawn++;
         changed = true;
     }
     if (!changed) return;
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, obj_);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 384, GL_RGBA, GL_UNSIGNED_BYTE, obj_pixels_.data());
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width_, 384, GL_RGBA, GL_UNSIGNED_BYTE, obj_pixels_.data());
 }
 
 // Each BG on its layer: rectangles of lines placed alike (an affine BG's, a line each).
@@ -267,11 +274,11 @@ void FastComposer::backgrounds(const FrameData& d, unsigned tex3d) {
     for (int bg = 0; bg < 4; bg++) {
         verts_.clear();
         pieces.clear();
-        // pixels x0-x1 of lines y0-y1, and the texture's coordinates at its left top, right top and left bottom edges
+        // pixels x0-x1 (of the DS's 256) of lines y0-y1, and the texture's coordinates at its left top, right top and left bottom edges
         auto rect = [&](unsigned prog, unsigned tex, int e, float x0, float x1, float y0, float y1, float u0, float v0,
                         float u1, float v1, float v2) {
             auto v = [&](float x, float y, float tu, float tv) {
-                verts_.push_back({x / 128.0f - 1.0f, (float(e * 192) + y) / 192.0f - 1.0f, tu, tv});
+                verts_.push_back({(x + float(extra_)) / (0.5f * float(width_)) - 1.0f, (float(e * 192) + y) / 192.0f - 1.0f, tu, tv});
             };
             if (pieces.empty() || pieces.back().program != prog || pieces.back().texture != tex)
                 pieces.push_back({prog, tex, verts_.size(), 0});
@@ -300,10 +307,11 @@ void FastComposer::backgrounds(const FrameData& d, unsigned tex3d) {
                         // left, 256-511 right)
                         const int xpos = d.gpu3d ? int(d.render3d_xpos & 0x1FF) : 0;
                         const int left = (xpos & 0x100) ? 512 - xpos : 0, from = (xpos & 0x100) ? 0 : xpos;
-                        const int width = 256 - std::max(left, from);
+                        const int all = d.gpu3d ? width_ : 256, at = d.gpu3d ? -extra_ : 0;
+                        const int width = all - std::max(left, from);
                         if (width > 0)
-                            rect(copy_, d.gpu3d ? tex3d : out3d_, e, float(left), float(left + width), float(y),
-                                 float(end), from / 256.0f, y / 192.0f, (from + width) / 256.0f, y / 192.0f,
+                            rect(copy_, d.gpu3d ? tex3d : out3d_, e, float(at + left), float(at + left + width), float(y),
+                                 float(end), from / float(all), y / 192.0f, (from + width) / float(all), y / 192.0f,
                                  end / 192.0f);
                     }
                 } else if (kind == 1) {
@@ -315,6 +323,14 @@ void FastComposer::backgrounds(const FrameData& d, unsigned tex3d) {
                     const float u = float(l.bg_x[bg] & (s.width - 1)), v = float((l.bg_y[bg] + y) & (s.height - 1));
                     rect(copy_, picture(d, s), e, 0, 256, float(y), float(end), u / w, v / h, (u + 256) / w, v / h,
                          (v + float(end - y)) / h);
+                    if (e == 0 && d.wide) {
+                        // (in the margins what it has at its edge: nothing beside a message, the pause's dark lines beside them)
+                        for (const int side : {0, 1}) {
+                            const float at = side ? 256.0f : float(-extra_), tu = (u + (side ? 255.5f : 0.5f)) / w;
+                            rect(copy_, picture(d, s), e, at, at + float(extra_), float(y), float(end), tu, v / h, tu, v / h,
+                                 (v + float(end - y)) / h);
+                        }
+                    }
                 } else {
                     const BgSource s = bg_source(e, bg, kind, l);
                     const int i = bg - 2;
@@ -445,7 +461,12 @@ void FastComposer::merge(const FrameData& d, unsigned fbo) {
             now.clear();
             if (y < 192) {
                 // the line, cut where its windows begin and end
-                const EngineLine& l = lines[y];
+                EngineLine l = lines[y];
+                if (e == 0 && d.wide) {
+                    // (a window about as wide as the DS's screen, a scene's black bars above and below, is as wide as the picture)
+                    for (uint8_t* w : {l.win0, l.win1})
+                        if (w[0] <= 16 && w[1] >= 240) w[0] = 0, w[1] = 255;
+                }
                 int cuts[6] = {0, 256};
                 int n = 2;
                 if (l.dispcnt & 0x2000) cuts[n++] = l.win0[0], cuts[n++] = l.win0[1];
@@ -470,7 +491,8 @@ void FastComposer::merge(const FrameData& d, unsigned fbo) {
                 if (pieces.empty() || std::memcmp(&pieces.back().s, &s.s, sizeof(State)) != 0)
                     pieces.push_back({s.s, verts_.size(), 0});
                 auto v = [&](int x, int line) {
-                    const float u = x / 256.0f, t = float(e * 192 + line) / 384.0f;
+                    x = x <= 0 ? 0 : x >= (e == 0 && d.wide ? 255 : 256) ? width_ : x + extra_;
+                    const float u = x / float(width_), t = float(e * 192 + line) / 384.0f;
                     verts_.push_back({u * 2.0f - 1.0f, t * 2.0f - 1.0f, u, t});
                 };
                 v(s.x0, start), v(s.x1, start), v(s.x0, y), v(s.x1, start), v(s.x1, y), v(s.x0, y);
@@ -512,17 +534,17 @@ void FastComposer::merge(const FrameData& d, unsigned fbo) {
     glActiveTexture(GL_TEXTURE0);
 }
 
-void FastComposer::copy(const Strip* strips, int count, unsigned fbo, int height) {
+void FastComposer::copy(const Strip* strips, int count, unsigned fbo, int width, int height) {
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glViewport(0, 0, 256, height);
+    glViewport(0, 0, width, height);
     glUseProgram(copy_);
     glActiveTexture(GL_TEXTURE0);
     verts_.clear();
     for (int i = 0; i < count; i++) {
         const Strip& s = strips[i];
         const float t = 2.0f * s.y0 / height - 1.0f, b = 2.0f * s.y1 / height - 1.0f;
-        const Vertex q[6] = {{-1, t, 0, s.v0}, {1, t, 1, s.v0}, {-1, b, 0, s.v1},
-                             {1, t, 1, s.v0},  {1, b, 1, s.v1}, {-1, b, 0, s.v1}};
+        const Vertex q[6] = {{-1, t, s.u0, s.v0}, {1, t, s.u1, s.v0}, {-1, b, s.u0, s.v1},
+                             {1, t, s.u1, s.v0},  {1, b, s.u1, s.v1}, {-1, b, s.u0, s.v1}};
         verts_.insert(verts_.end(), q, q + 6);
     }
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), &verts_[0].x);
@@ -539,7 +561,7 @@ void FastComposer::compose(const FrameData& d, unsigned tex3d, unsigned fbo) {
     glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
     glClearColor(0, 0, 0, 0);
-    glViewport(0, 0, 256, 384);
+    glViewport(0, 0, width_, 384);
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     const auto t0 = std::chrono::steady_clock::now();

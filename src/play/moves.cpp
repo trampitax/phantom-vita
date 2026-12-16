@@ -118,7 +118,7 @@ bool Moves::in_hand(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed,
         if (!(held & ntr::KeyA) || message) hand_wait_ = 0;
         if (hand_wait_ > 0 && --hand_wait_ == 0 && seen) {
             const double way = angle - free_turn_;
-            tap_x_ = std::clamp(int(std::lround(lx + std::sin(way) * kAhead)), 0, 255);
+            tap_x_ = std::clamp(int(std::lround(lx + std::sin(way) * kAhead * narrower_)), 0, 255);
             tap_y_ = std::clamp(int(std::lround(ly + std::cos(way) * kAhead)), 0, 191);
             tap_left_ = kThrowTouch, wait_left_ = 0, act_ = true;
         }
@@ -142,7 +142,7 @@ bool Moves::in_hand(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed,
     if (does > kBlock || !seen || (does == kBlock && !(ram(link) && rt.peek32(link + 0xE0)))) return true;
     const double way = angle - free_turn_;
     const float ahead_x = float(std::sin(way)), ahead_y = float(std::cos(way));
-    const float link_x = float(lx + (q12(0x027E0F94) - free_x_) * 29), link_y = float(ly + (q12(0x027E0F9C) - free_z_) * 26) - 3;
+    const float link_x = float(lx + (q12(0x027E0F94) - free_x_) * 29 * narrower_), link_y = float(ly + (q12(0x027E0F9C) - free_z_) * 26) - 3;
     float to = 0;  // from Link, the way he faces
     if (let_go) {
         hand_time_ = 0, hand_let_go_ = kTouch;
@@ -154,9 +154,9 @@ bool Moves::in_hand(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed,
     if (hand_let_go_ > 0) {
         // (beside him, where there is never an arrow)
         hand_let_go_--;
-        x = std::clamp(int(link_x + 30 * ahead_y), 0, 255), y = std::clamp(int(link_y + 30 * ahead_x), 0, 191);
+        x = std::clamp(int(link_x + 30 * ahead_y * narrower_), 0, 255), y = std::clamp(int(link_y + 30 * ahead_x), 0, 191);
     } else if (to != 0) {
-        x = std::clamp(int(std::lround(link_x + ahead_x * to)), 0, 255), y = std::clamp(int(std::lround(link_y + ahead_y * to)), 0, 191);
+        x = std::clamp(int(std::lround(link_x + ahead_x * to * narrower_)), 0, 255), y = std::clamp(int(std::lround(link_y + ahead_y * to)), 0, 191);
     }
     return true;
 }
@@ -254,7 +254,7 @@ bool Moves::step(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, in
             if (walking) stand_left_ = kStand, pressed &= ~ntr::KeyA;  // (pressed once he has stopped)
         } else if (free && against_ && way_x * against_way_x_ + way_y * against_way_y_ > 0.7f &&
                    ph::padhooks::link_on_screen(lx, ly)) {
-            tap_x_ = std::clamp(int(std::lround(lx + way_x * kAhead)), 0, 255);
+            tap_x_ = std::clamp(int(std::lround(lx + way_x * kAhead * narrower_)), 0, 255);
             tap_y_ = std::clamp(int(std::lround(ly + way_y * kAhead)), 0, 191), tap_left_ = kThrowTouch;
             // (walking, he must have stopped, or the touch is taken for the stylus leading him on)
             wait_left_ = walking ? kStop : 0, act_ = true;
