@@ -37,6 +37,7 @@ constexpr int kTextX = 340;
 bool playing = false;
 bool loading = false;           // the loading screen is up
 int play_at = 0;                // the layout
+play::MenuView menu;            // our own window, and the choices
 char play_lines[4][40] = {};    // the text beside the screens
 
 void fill(int x, int y, int w, int h, uint32_t c) {
@@ -225,11 +226,14 @@ void play_draw() {
     for (int i = 0; i < 4; i++)
         text(wide ? r.x + (i % 2) * 480 : r.x, r.y + (wide ? i / 2 : i) * 28, i == 0 ? 2 : 1, i == 0 ? kText : kDim, play_lines[i]);
     // (over the picture: no more of it than the words)
-    play::Rect strips[4];
+    present::Strip strips[present::kMostStrips];
     int n = 0;
     for (int i = 0; i < 4 && play::kLayout[play_at].over; i++)
         if (const int letters = int(std::strlen(play_lines[i])))
-            strips[n++] = {r.x - 4, r.y + i * 28 - 4, std::min(letters * (i == 0 ? 16 : 8) + 8, kW - r.x + 4), i == 0 ? 24 : 16};
+            strips[n++] = {{r.x - 4, r.y + i * 28 - 4, std::min(letters * (i == 0 ? 16 : 8) + 8, kW - r.x + 4), i == 0 ? 24 : 16}, 0.7f};
+    play::draw_menu(fb, menu, play_at);
+    if (menu.button) strips[n++] = {play::menu_button(play_at), 1};
+    if (menu.open) strips[n++] = {play::kWindow, 1};
     present::set_strips(strips, n);
     if (!wide && !play::kLayout[play_at].over) {
         static const char* const kHelp[] = {"right stick", "  up     blow / shout", "  down   close the DS", "  right  other layout",
@@ -239,17 +243,22 @@ void play_draw() {
     dirty = true;
 }
 
+void place_screens() {
+    const play::Layout& l = play::kLayout[play_at];
+    const float opacity = !l.over ? 1 : menu.now.map ? float(menu.now.map_opacity) / 100 : 0;
+    present::set_screens(l.top, l.bottom, opacity, l.over);
+}
+
 }  // namespace
 
-void play_init(int layout, bool spanish) {
+void play_init(const play::Settings& s, bool spanish) {
     playing = true;
-    play_at = layout;
+    play_at = s.layout, menu.now = s;
     fb = static_cast<uint32_t*>(std::malloc(size_t(kPitch) * kH * 4));
     if (!fb) return;
     uint32_t* const panel = fb;  // (the loading screen's thread draws through fb, on two pictures)
     loading_begin(spanish);
-    present::set_screens(play::kLayout[layout].top, play::kLayout[layout].bottom, play::kLayout[layout].top_opacity,
-                         play::kLayout[layout].over);
+    place_screens();
     gpu = present::start(panel, &dirty);
     if (!gpu) {
         loading_end();
@@ -259,11 +268,11 @@ void play_init(int layout, bool spanish) {
     keep_awake();
 }
 
-void play_layout(int layout) {
-    play_at = layout;
+void play_look(int layout, const play::MenuView& view) {
+    play_at = layout, menu = view;
+    if (!menu.now.fps) play_lines[0][0] = 0;
     if (!loading) fill(0, 0, kW, kH, kBg), play_draw();
-    present::set_screens(play::kLayout[layout].top, play::kLayout[layout].bottom, play::kLayout[layout].top_opacity,
-                         play::kLayout[layout].over);
+    place_screens();
 }
 
 void play_marks(const play::Mark* marks, int count) { present::set_marks(marks, count); }

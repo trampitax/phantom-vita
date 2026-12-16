@@ -762,6 +762,16 @@ one texture, so the shader that draws the map now reads what is under it and mix
 the compiled shaders are kept on the card (`src/vita/shader_cache.cpp`, `ux0:data/phantom-vita/shaders/`), by their source's hash. If
 a start ends before they have drawn some seconds of the game, the next one throws them away and compiles again. Not yet run on the Vita.
 
+Both seen on the Vita (play-08, play-09): the map transparent, Mercay at full speed, the pictures made ready in 0.2 s the second time
+(29.1 s the first). The title and its menus run at 32 to 40.
+
+**Our own options** (`src/play/settings.cpp`): the map, its opacity, the layout, wide or stretched, the FPS. The window opens over the game
+while the pause's sheet of sprites is up (`gpu2d::sheet_over`) or the course is the title's, or none after it. It is drawn by the CPU on the
+panel, shown through `present::set_strips`, and takes its buttons and fingers from the game until they are let go. Kept in
+`ux0:data/phantom-vita/options.txt`, which is read after `play.cfg` and wins over its `layout`. `wide=0` in `play.cfg` still makes the
+wide pictures impossible, and the option then does nothing. The PC's `shots=N` shows the window too, with `finger x,y` in a script. Not
+yet run on the Vita.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

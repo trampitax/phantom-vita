@@ -57,6 +57,9 @@ Stats stats();
 // half a second after the last such frame.
 bool two_screens();
 
+// Whether the pause's dark lines lie over the game, in the last frame (sheet_over). The emulation's thread.
+bool paused();
+
 // The wide picture (wide.hpp). set_wide_pictures: the 3D recorded has the margins (set before the runtime is created, with
 // gx::set_wide_extra). wide_layout, at any time: whether engine A, on the bottom screen, may be shown so now; message: a conversation.
 void set_wide_pictures(bool on);

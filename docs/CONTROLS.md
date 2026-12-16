@@ -78,6 +78,23 @@ screens (the title, the shop), the two are shown side by side until it ends.
 Leave with Start + Select rather than with the PS button, so that the report is written. Save in the game first: leaving
 does not save for you.
 
+## Options
+
+While the game is paused (Start), and in its title and file menus, there is an **Options** button in a corner. Touch it or press Select.
+
+| Option | What it does |
+|---|---|
+| Map | Shows or hides the map in the corner |
+| Map opacity | 10% to 100% |
+| Screens | The screen layout, as the right stick does |
+| Picture | Wide (you see more to the sides) or stretched (the DS's picture) |
+| FPS counter | Shows or hides it |
+
+Up and Down choose, Left, Right and Circle change, Cross closes. By touch: the arrows, or the row itself; outside the window closes it.
+The game gets none of it. The choices are kept for the next time.
+
+With the map hidden you also miss what the game shows on the DS's top screen now and then. Bring it back if you seem to be missing something.
+
 ## Not there yet
 
 - Choosing an answer with the D-pad or the stick: touch it.

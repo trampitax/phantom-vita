@@ -31,7 +31,7 @@ pthread_mutex_t g_rects_mutex = PTHREAD_MUTEX_INITIALIZER;
 play::Rect g_rects[2] = {{kDsX, kDsTopY, kDsW, kDsH}, {kDsX, kDsBottomY, kDsW, kDsH}};
 float g_top_opacity = 1;
 bool g_wide_bottom = false;
-play::Rect g_strips[kMostStrips];  // set_strips
+Strip g_strips[kMostStrips];  // set_strips
 int g_strip_count = 0;
 play::Mark g_marks[play::kMostMarks];
 int g_mark_count = 0;
@@ -278,7 +278,7 @@ void draw_marks() {
 
 // The panel's parts over the screens (set_strips).
 void draw_strips() {
-    play::Rect strips[kMostStrips];
+    Strip strips[kMostStrips];
     pthread_mutex_lock(&g_rects_mutex);
     const int n = g_strip_count;
     std::copy(g_strips, g_strips + n, strips);
@@ -287,9 +287,9 @@ void draw_strips() {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(g_prog_faded);
-    glUniform1f(g_faded_opacity, 0.7f);
     for (int i = 0; i < n; i++) {
-        const play::Rect& r = strips[i];
+        const play::Rect& r = strips[i].at;
+        glUniform1f(g_faded_opacity, strips[i].opacity);
         quad(g_prog_faded, g_tex_panel, r.x, r.y, r.w, r.h, float(r.y) / kH, float(r.y + r.h) / kH, float(r.x) / kW,
              float(r.x + r.w) / kW);
     }
@@ -489,6 +489,7 @@ int thread_main(SceSize, void*) {
             }
             for (int screen = 1; screen >= 0; screen--) {
                 const play::Rect r = rects[screen];
+                if (screen == 0 && opacity <= 0) continue;  // (the map hidden)
                 const float* p = part[screen];
                 GLuint prog = g_prog_rgba;
                 if (g_prog_scaled) {
@@ -578,7 +579,7 @@ void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opac
     g_scaled = true;
 }
 
-void set_strips(const play::Rect* strips, int count) {
+void set_strips(const Strip* strips, int count) {
     pthread_mutex_lock(&g_rects_mutex);
     g_strip_count = std::min(count, kMostStrips);
     std::copy(strips, strips + g_strip_count, g_strips);

@@ -5,6 +5,7 @@
 //   L or R held         the item ready: the right stick aims it, the other of L and R (or circle) uses it, cross cancels
 //   touch               the stylus, on the bottom screen
 //   Start, Select       the DS's                             Start + Select, two seconds: leave, with the report
+//   Select, paused or in the main menu (or the button then in the corner): our own options (settings.hpp)
 //   right stick         up: blow into the microphone; down: the DS closed while held;
 //                       (the display filled by the bottom screen at first, the map over it)
 //                       right: the next screen layout; left: mark this moment in the log as slow
@@ -24,12 +25,15 @@
 #include "pacer.hpp"
 #include "pad.hpp"
 #include "ph_actions.hpp"
+#include "settings.hpp"
 
 namespace play {
 
 struct Options {
     bool pace = true;
-    int layout = 0;
+    Settings settings;                // as they were kept
+    std::string settings_path;        // where they are kept (none: nowhere)
+    bool spanish = false;
     bool wide = false;                // the game seen wider in the layouts that lie over the whole display (gpu2d/wide.hpp)
     uint64_t frames = 0;              // stop after so many (0: never)
     std::vector<uint8_t> state;       // a save state to begin from (the desktop's checks)
@@ -39,7 +43,7 @@ struct Options {
 
 class PlayHost final : public ntr::Host {
 public:
-    PlayHost(Options o, Keeper& keeper) : o_(std::move(o)), keeper_(keeper), layout_(o_.layout) {}
+    PlayHost(Options o, Keeper& keeper) : o_(std::move(o)), keeper_(keeper), menu_(o_.settings, o_.settings_path, o_.spanish, o_.wide) {}
     void attach(ntr::Runtime* rt) { rt_ = rt; }
 
     bool on_frame(const ntr::Frame& f) override;
@@ -65,8 +69,10 @@ private:
     bool aimed_ = false;  // the right stick was an item's, and is not back at rest
     bool marks_shown_ = false;
     Pacer pacer_;
-    int layout_;
-    int shown_ = layout_;  // the one on the display: kTwoScreens in its place, at times
+    Menu menu_;
+    bool main_menu_ = false;
+    int course_ = -1;  // where the game is: -1 none
+    int shown_ = o_.settings.layout;  // the one on the display: kTwoScreens in its place, at times
     bool failed_ = false, quit_ = false;
     uint64_t frames_ = 0;
     uint32_t held_ = 0;

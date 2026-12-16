@@ -180,7 +180,8 @@ struct Args {
     bool wide_pictures() const {
         return play && wide && gpu2d >= 3 && gpu3d >= 2 && gx_fast && gpu2d_fast && !gpu2d_flip && gpu2d_dump_every <= 0;
     }
-    int layout = 0;         // play's screens at first (play::kLayout)
+    play::Settings settings;       // play: the player's own choices (settings.hpp), first as here, then as kept on the card
+    fs::path settings_path;         // play's screens at first (play::kLayout)
     int language = 1;       // the console's: 1 English, 2 French, 5 Spanish
     bool pace = true;       // play at the DS's speed (false: as fast as it goes)
     int gpu3d_options = 0;  // gpu3d::Renderer::set_options: 1 no textures, 2 no edge marking (what costs what)
@@ -233,7 +234,7 @@ struct Args {
         else if (k == "play") play = v != 0;
         else if (k == "wide") wide = v != 0;
         else if (k == "shots") shots = v;
-        else if (k == "layout") layout = std::clamp(v, 0, play::kLayouts - 1);
+        else if (k == "layout") settings.layout = std::clamp(v, 0, play::kLayouts - 1);
         else if (k == "language") language = std::clamp(v, 0, 5);
         else if (k == "pace") pace = v != 0;
         else return false;
@@ -303,7 +304,7 @@ std::vector<uint8_t> read_file(const fs::path& p) {
 struct Step {
     uint64_t frame = 0, frames = 4;
     uint32_t buttons = 0;
-    int tx = -1, ty = -1;
+    int tx = -1, ty = -1, fx = -1, fy = -1;
     float lx = 0, ly = 0, rx = 0, ry = 0;  // (play only: the sticks)
     bool quit = false;
 };
@@ -344,6 +345,11 @@ bool load_script(const fs::path& p, std::vector<Step>& out, std::string& error) 
             char comma = 0;
             if (!(ss >> s.tx >> comma >> s.ty) || comma != ',')
                 return error = "line " + std::to_string(n) + ": touch x,y", false;
+            ss >> s.frames;
+        } else if (verb == "finger") {  // (on the Vita's display, 960x544: our own window)
+            char comma = 0;
+            if (!(ss >> s.fx >> comma >> s.fy) || comma != ',')
+                return error = "line " + std::to_string(n) + ": finger x,y", false;
             ss >> s.frames;
         } else if (verb == "left" || verb == "right") {  // (a stick: left x,y [frames])
             char comma = 0;
@@ -713,7 +719,7 @@ void* bench_thread(void* p) {
     std::unique_ptr<play::PlayHost> player;
     if (a.play) {
         play::Options o;
-        o.pace = a.pace, o.layout = a.layout, o.wide = wide, o.frames = a.frames, o.state = std::move(state);
+        o.pace = a.pace, o.settings = a.settings, o.settings_path = a.settings_path.string(), o.spanish = a.language == 5, o.wide = wide, o.frames = a.frames, o.state = std::move(state);
         o.alive = [] { g_last_progress_ms = mono_ms(); };
         if (!script.empty())
             o.pad = [script](uint64_t frame) {
@@ -723,6 +729,7 @@ void* bench_thread(void* p) {
                     p.buttons |= s.buttons;
                     p.lx += s.lx, p.ly += s.ly, p.rx += s.rx, p.ry += s.ry;
                     if (s.tx >= 0) p.touching = true, p.tx = s.tx, p.ty = s.ty;
+                    if (s.fx >= 0) p.finger = p.touching = true, p.fx = s.fx, p.fy = s.fy, p.tx = s.fx * 256 / 960, p.ty = s.fy * 192 / 544;
                 }
                 return p;
             };
@@ -862,6 +869,7 @@ int main(int argc, char** argv) {
             if (l.find('=') != std::string::npos && !a.set(l)) unknown += " " + l;
         }
     }
+    if (a.play) a.settings_path = dir / "options.txt", a.settings.load(a.settings_path.string());
     std::freopen(run_file("log.txt").string().c_str(), "w", stderr);
     std::setvbuf(stderr, nullptr, _IOLBF, 1024);  // (line by line: a crash must not lose the last lines)
     std::fprintf(stderr, "bench: run %02d; %s", run, a.describe().c_str());
@@ -878,7 +886,7 @@ int main(int argc, char** argv) {
                              a.wide_pictures());
     }
     present::set_gpu3d_tests(a.gpu_profile, a.gpu3d_repeat, a.gpu3d_check);
-    if (a.play) ui::play_init(a.layout, a.language == 5);
+    if (a.play) ui::play_init(a.settings, a.language == 5);
     else ui::init(a.gpu_display);
     if (a.sound) sound::start();
     if (!a.play) {

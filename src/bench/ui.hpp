@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string>
 
-#include "pad.hpp"
+#include "settings.hpp"
 
 namespace ui {
 
@@ -21,8 +21,9 @@ struct Progress {
 // gpu: through vitaGL (falls back to the framebuffer if vitaGL does not start).
 void init(bool gpu);
 // The same, for the game played (src/play): both screens as play::kLayout says, and a few lines of text beside them.
-void play_init(int layout, bool spanish = false);  // shows that it loads, until status("") or a failure's status
-void play_layout(int layout);
+void play_init(const play::Settings& s, bool spanish);  // shows that it loads, until status("") or a failure's status
+// The layout on the display, the choices, and our own window or its button.
+void play_look(int layout, const play::MenuView& menu);
 void play_text(int line, const char* text);
 void play_marks(const play::Mark* marks, int count);  // up to play::kMostMarks
 // The current phase, as one line ("Reading the ROM", "Measuring", an error...).
@@ -36,8 +37,11 @@ void keep_awake();
 std::string report();
 #else
 inline void init(bool) {}
-inline void play_init(int, bool = false) {}
-inline void play_layout(int) {}
+inline void play_init(const play::Settings&, bool) {}
+// (for src/desktop/shots.cpp)
+inline int look_layout = 0;
+inline play::MenuView look_menu;
+inline void play_look(int layout, const play::MenuView& menu) { look_layout = layout, look_menu = menu; }
 inline void play_text(int, const char*) {}
 inline void play_marks(const play::Mark*, int) {}
 inline void status(const char*) {}

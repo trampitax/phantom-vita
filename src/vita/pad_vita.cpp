@@ -48,6 +48,7 @@ Pad pad_read(int layout) {
     if (layout != last_layout) finger = -1, last_layout = layout;
     SceTouchData t{};
     if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &t, 1) > 0) {
+        if (t.reportNum > 0) p.finger = true, p.fx = t.report[0].x / 2, p.fy = t.report[0].y / 2;
         const Rect& r = kLayout[layout].bottom;
         int now = -1;
         for (unsigned i = 0; i < t.reportNum && now < 0; i++)

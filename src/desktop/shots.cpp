@@ -8,6 +8,7 @@
 #include "gl_headless.hpp"
 #include "pad.hpp"
 #include "renderer.hpp"
+#include "ui.hpp"
 
 namespace desktop {
 
@@ -31,13 +32,14 @@ void shot(const gpu2d::FrameData& d, const gpu3d::Frame& f, const std::string& p
     composer.read(px);
     constexpr int kW = 960, kH = 544;
     const int margin = composer.margin(), pitch = 256 + 2 * margin;
-    const play::Layout& l = play::kLayout[gpu2d::two_screens() ? play::kTwoScreens : 0];
+    const play::Layout& l = play::kLayout[ui::look_layout];
     std::vector<unsigned char> out(size_t(kW) * kH * 3);
     for (int screen = 1; screen >= 0; screen--) {
         const int e = (screen == 0) == (d.lines.screen_swap[0] != 0) ? 0 : 1;
         const bool whole = screen == 1 && d.wide && l.over;
         const play::Rect r = screen ? l.bottom : l.top;
-        const float opacity = screen ? 1.0f : l.top_opacity;
+        const play::Settings& s = ui::look_menu.now;
+        const float opacity = screen || !l.over ? 1.0f : s.map ? float(s.map_opacity) / 100 : 0;
         const int from = whole ? 0 : margin, across = whole ? pitch : 256;
         for (int y = 0; y < r.h; y++)
             for (int x = 0; x < r.w; x++) {
@@ -47,6 +49,10 @@ void shot(const gpu2d::FrameData& d, const gpu3d::Frame& f, const std::string& p
                     to[k] = static_cast<unsigned char>(to[k] * (1 - opacity) + ((c >> (16 - 8 * k)) & 0xFF) * opacity);
             }
     }
+    std::vector<uint32_t> panel(size_t(kW) * kH);
+    play::draw_menu(panel.data(), ui::look_menu, ui::look_layout);
+    for (size_t i = 0; i < panel.size(); i++)
+        for (int k = 0; panel[i] && k < 3; k++) out[i * 3 + k] = static_cast<unsigned char>(panel[i] >> (8 * k));
     char name[32];
     std::snprintf(name, sizeof name, "-shot-%05lu.ppm", n);
     if (FILE* o = std::fopen((prefix + name).c_str(), "wb")) {

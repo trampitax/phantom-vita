@@ -50,6 +50,7 @@ bool PlayHost::on_frame(const ntr::Frame& f) {
         start_ = last_ = second_start_ = now;
         ph::padhooks::set_active(true);
         ui::status("");  // (the start's last words)
+        ui::play_look(shown_, menu_.view());
         if (!o_.state.empty()) rt_->request_load_state(std::move(o_.state));
     }
     frames_++;
@@ -89,22 +90,32 @@ bool PlayHost::on_frame(const ntr::Frame& f) {
 }
 
 void PlayHost::input() {
-    const int at = kLayout[layout_].over && gpu2d::two_screens() ? kTwoScreens : layout_;
+    const bool message = rt_->peek32(0x027E0C6C) & 0xFF;
+    Pad p = o_.pad ? o_.pad(frames_) : pad_read(shown_);
+    if (frames_ % 10 == 0) {
+        ph::warp::frame([this](uint32_t a) { return rt_->peek32(a); });
+        course_ = ph::warp::current_course();
+        // (the title is a course of its own, the choice of a file after it none)
+        constexpr int kTitle = 53;
+        if (course_ >= 0) main_menu_ = course_ == kTitle;
+    }
+    bool look = menu_.step(gpu2d::paused() || main_menu_, shown_, p);
+    const int chosen = menu_.now().layout;
+    const int at = kLayout[chosen].over && gpu2d::two_screens() ? kTwoScreens : chosen;
     if (at != shown_) {
-        shown_ = at, ui::play_layout(at);
+        shown_ = at, look = true;
         char buf[60];
         std::snprintf(buf, sizeof buf, "# screens %d at %.1f s\n", at, (last_ - start_) / 1000);
         keeper_.log(buf);
     }
-    const bool message = rt_->peek32(0x027E0C6C) & 0xFF;
+    if (look) ui::play_look(shown_, menu_.view());
     if (o_.wide) {
-        const bool wide = kLayout[shown_].over;
+        const bool wide = kLayout[shown_].over && menu_.now().wide;
         ph::set_wide_extra(wide ? gpu2d::kWideExtra : 0);
         gpu2d::wide_layout(wide, message);
     }
     const gpu2d::Hud* const hud = gpu2d::wide_hud();
     moves_.set_wide(hud ? 256.0f / (256 + 2 * gpu2d::kWideExtra) : 1.0f);
-    Pad p = o_.pad ? o_.pad(frames_) : pad_read(shown_);
     // (a finger's place comes as if the 256 pixels went over the whole display)
     if (p.touching && hud)
         p.tx = gpu2d::wide_touch(*hud, gpu2d::wide_flat(), (p.tx + 0.5f) * (256 + 2 * gpu2d::kWideExtra) / 256 - gpu2d::kWideExtra, p.ty + 0.5f);
@@ -129,7 +140,7 @@ void PlayHost::input() {
         way = right_ ? right_ : std::fabs(p.ry) > std::fabs(p.rx) ? (p.ry < 0 ? 1 : 3) : (p.rx > 0 ? 2 : 4);
     if (way != right_) {
         if (way == 2) {
-            layout_ = (layout_ + 1) % kLayouts;
+            menu_.set_layout((chosen + 1) % kLayouts);
         }
         if (way == 4) mark();
         if (way == 1 || way == 2 || way == 3) {
@@ -196,8 +207,7 @@ void PlayHost::measure(double now, float emu_ms) {
 }
 
 void PlayHost::second(double now) {
-    ph::warp::frame([this](uint32_t a) { return rt_->peek32(a); });
-    const int course = ph::warp::current_course(), map = course < 0 ? -1 : ph::warp::current_map();
+    const int course = course_, map = course < 0 ? -1 : ph::warp::current_map();
     const double speed = in_second_ * 1000.0 / (now - second_start_) / kFull, emu = emu_sum_ / in_second_;
     const double lost = pacer_.lost_ms() - lost_before_;
     const uint64_t polygons = gx::counts.polygons;
@@ -211,7 +221,7 @@ void PlayHost::second(double now) {
                   (unsigned long long)((polygons - polygons_) / unsigned(in_second_)), at_pos(0), at_pos(4), at_pos(8));
     keeper_.log(buf);
     std::snprintf(buf, sizeof buf, "%.0f FPS", speed * kFull);  // (60: full speed)
-    ui::play_text(0, buf);
+    ui::play_text(0, menu_.now().fps ? buf : "");
     if (seconds_ % 4 == 3) ui::play_text(3, "");
     seconds_++, slow_seconds_ += slow;
     auto at = std::find_if(places_.begin(), places_.end(), [&](const Place& p) { return p.course == course && p.map == map; });

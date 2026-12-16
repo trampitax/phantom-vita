@@ -20,6 +20,17 @@ struct Box {
 
 }  // namespace
 
+bool sheet_over(const uint8_t* oam) {
+    uint32_t tiles = 0;
+    for (int i = 0; i < 128; i++) {
+        const uint8_t* a = oam + i * 8;
+        const int attr0 = a[0] | a[1] << 8, attr1 = a[2] | a[3] << 8, x = attr1 & 0x1FF, y = attr0 & 0xFF;
+        if ((attr0 >> 8) & 3 || attr0 >> 14 || attr1 >> 14 != 3 || x >= 256 || y >= 192 || (x | y) & 63) continue;
+        tiles |= 1u << (y / 64 * 4 + x / 64);
+    }
+    return tiles == 0xFFF;
+}
+
 const Hud& HudMoves::step(const uint8_t* oam, bool message) {
     if (done_ && message == message_ && !std::memcmp(oam, oam_, sizeof oam_)) return hud_;
     const Hud before = hud_;
@@ -27,7 +38,6 @@ const Hud& HudMoves::step(const uint8_t* oam, bool message) {
     hud_ = Hud();
 
     int num[128], parent[128], n = 0;
-    uint32_t tiles = 0;
     Box box[128];
     for (int i = 0; i < 128; i++) {
         const uint8_t* a = oam + i * 8;
@@ -37,10 +47,9 @@ const Hud& HudMoves::step(const uint8_t* oam, bool message) {
         const int x = (attr1 & 0x1FF) - ((attr1 & 0x100) ? 512 : 0), y = (attr0 & 0xFF) - ((attr0 & 0xFF) >= 192 ? 256 : 0);
         const Box b = {x, y, x + kWidth[size] * by, y + kHeight[size] * by};
         if (b.x1 <= 0 || b.x0 >= 256 || b.y1 <= 0 || b.y0 >= 192) continue;
-        if (size == 12 && by == 1 && x % 64 == 0 && y % 64 == 0) tiles |= 1u << (y / 64 * 4 + x / 64);
         num[n] = i, parent[n] = n, box[n++] = b;
     }
-    hud_.sheet = tiles == 0xFFF;
+    hud_.sheet = sheet_over(oam);
     if (hud_.sheet) message = true;
     const auto find = [&](int i) {
         while (parent[i] != i) i = parent[i] = parent[parent[i]];

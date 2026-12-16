@@ -37,6 +37,9 @@ private:
     bool message_ = false, done_ = false;
 };
 
+// Whether sprites of 64 x 64 cover the whole screen: the pause's dark lines (Hud::sheet).
+bool sheet_over(const uint8_t* oam);
+
 // A touch at x, y of the wide picture (x from -kWideExtra to 256 + kWideExtra): where the game must see it. What is 2D is where it
 // is drawn; the world the game itself squeezes into its 256 pixels.
 int wide_touch(const Hud& hud, bool message, float x, float y);
