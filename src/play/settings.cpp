@@ -136,7 +136,7 @@ void draw_menu(uint32_t* picture, const MenuView& v, int layout) {
         if (i == kMap) value = v.now.map ? (es ? "Visible" : "Shown") : (es ? "Oculto" : "Hidden");
         if (i == kScreens) value = kScreenNames[es][v.now.layout];
         if (i == kWide) value = v.now.wide && v.can_wide ? (es ? "Panorámica" : "Wide") : (es ? "Estirada" : "Stretched");
-        if (i == kFine) value = v.now.fine ? (es ? "Doble" : "Double") : "Normal";
+        if (i == kFine) value = v.now.fine ? "x2" : "x1";
         if (i == kFps) value = v.now.fps ? (es ? "Sí" : "Yes") : "No";
         const int left = kWindow.x + kValueX, right = r.x + r.w - 20;
         c.text(left, y, 2, off ? kOff : kEdge, "<");
