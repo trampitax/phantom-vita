@@ -781,9 +781,10 @@ void* bench_thread(void* p) {
     if (a.spu_thread) {
         const spu::Counts& c = spu::counts;
         char line[256];
-        std::snprintf(line, sizeof line, "sound mix on its own thread: %llu of %llu mixes, %llu taken back, %llu waited for, %llu "
+        std::snprintf(line, sizeof line, "sound mix on its own thread: %llu of %llu mixes, %llu taken back (%.1f ms in all), %llu waited for (%.1f ms), %llu "
                       "reads not foreseen\n", (unsigned long long)c.given, (unsigned long long)c.mixes,
-                      (unsigned long long)c.taken_back, (unsigned long long)c.waits, (unsigned long long)c.unforeseen);
+                      (unsigned long long)c.taken_back, c.taken_back_us / 1000.0, (unsigned long long)c.waits,
+                      c.waits_us / 1000.0, (unsigned long long)c.unforeseen);
         report += line;
     }
     report = head + a.describe() + sys_start + report + ui::report() +

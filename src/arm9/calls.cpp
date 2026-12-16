@@ -35,15 +35,27 @@ inline bool resident(NtrCpu* c, const NtrOverlayInfo& ov) {
     return true;
 }
 
+// The targets called last, side by side: the table above is near a megabyte, and what a refresh calls lies all over it, so nearly
+// every call waited for memory twice. Only those with one function to them.
+struct Recent {
+    uint32_t target;
+    NtrFunc fn;
+    const NtrOverlayInfo* overlay;  // null: not an overlay's
+};
+Recent g_recent[1024];
+
 // RuntimeImpl::lookup. (Null too where the runtime would find none.)
 inline NtrFunc lookup(NtrCpu* c, uint32_t target) {
     for (const NtrOverlayInfo* ov : g_interpreted)
         if ((target & ~1u) - ov->base < ov->size && resident(c, *ov)) return nullptr;
+    Recent& r = g_recent[(target >> 2 ^ target >> 12) % 1024];
+    if (r.target == target && target) return !r.overlay || resident(c, *r.overlay) ? r.fn : nullptr;
     for (uint32_t i = hash(target);; i++) {
         const Slot& s = g_slots[i & g_mask];
         if (s.target == 0) return nullptr;
         if (s.target != target) continue;
         const Candidate* k = &g_candidates[s.first];
+        if (s.count == 1) r = {target, k->fn, k->overlay};
         // an overlay in memory wins over the code beneath it
         NtrFunc fixed = nullptr;
         for (uint32_t j = 0; j < s.count; j++) {
@@ -98,6 +110,7 @@ void install(const ntr::GameCode& code) {
         const uint32_t id = f.module >= NTR_MODULE_OVERLAY(0) ? f.module - NTR_MODULE_OVERLAY(0) : ~0u;
         g_candidates[s.first + s.count++] = {f.fn, id < by_id.size() ? by_id[id] : nullptr};
     }
+    for (Recent& r : g_recent) r = {};
     g_runtime = ntr_host;
     ntr_host.call = call;
     ntr_host.jump = jump;

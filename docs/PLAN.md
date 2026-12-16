@@ -692,10 +692,29 @@ ignored with the stick held, and went 30 pixels: the distance touched is the dis
 of actors, so what Link stands against is known by his not getting on. Seen on the PC with pictures (`PH_PLAY_SHOTS`), the sword with the
 player's own save. Not seen in the game: the items aimed by stick (upstream's `item_aim`), as that save has none.
 
-**The code's order** (`tools/order_ld.py`, `tools/play_order.txt`; not yet measured on the Vita). Of 29 MB of code, a refresh outside the cave
+**The code's order** (`tools/order_ld.py`, `tools/play_order.txt`; about 1 refresh a second more, see below). Of 29 MB of code, a refresh outside the cave
 runs 1684 functions (1.9 MB), which lay all over it. They are now first and together (90 % within 1.8 MB), then those of a walk and of a session. The
 list was taken on the desktop by a breakpoint on every function. Building the game with each function apart took 50 minutes; a new order is only a link.
 Also `gx::write` made each command in two halves and read it back whole, which waits for both. To compare with `play-04`: outside the cave, map 1, 17.7 ms a refresh.
+
+**The third session** (`play-05`, 178 s, no crash; the code in order): Mountain Passage 49.5 refreshes a second, map 1 56.5. At the same spots as
+`play-04` 3 to 5 % less a refresh. Only 56,246 of its 146,083 sound mixes had gone to the sound's thread: the rest were refused, for the DS's
+capture units (the game's echo, in the cave) or for high notes. The player also saw dark lines in the textures for seconds at a time.
+
+**Since then, not yet measured on the Vita:**
+
+- *Every sound mix on its thread* (`src/spu/spu.cpp`). What the capture units write is kept and put in memory when the emulation takes the mix;
+  what a mix may read was reckoned five times over, which refused the high notes. 100 % of the mixes on the PC, the sound the same byte for byte.
+- *The matrix the game reads back* (`src/gx/gx.cpp`, `Matrices`). Ten times in a drawing the game makes the projection the identity and reads the clip
+  matrix, to get its own position matrix, and each time the emulation waited until the geometry thread had done all that was queued. It now keeps
+  its own copy of those matrices. On the PC, over 14,000 refreshes, 16 waits where there were 49,677; 657,568 words compared, none different
+  (`PH_CHECK_CLIP`).
+- *The display lists sent by DMA taken in one go* (`packed_dma`): some 23,000 words a drawing, one by one before. 7 to 13 % less emulation on
+  the PC.
+- *The targets of computed calls last used* in a small table before the large one (`src/arm9/calls.cpp`): within the noise on the PC.
+
+The polygons of every picture and their times, the ARM7's and the sound's traces are the same as before over two walks with the player's save.
+`play-NN-result.txt` now also says how long the emulation waited for the sound.
 
 ## Faults seen on the Vita, and what ended them
 
@@ -719,6 +738,13 @@ and then, and a sprite's number from `v_id + 0.5` as the next sprite's. Fix: eve
 through `floor()` first (`PIX`, the ids in `compose_shader.hpp`). A half-pixel shift of the geometry (run 22.1) and
 dropping the depth test for back-to-front drawing (run 22.3) were wrong guesses; the second stays (harmless, one
 buffer less).
+
+**Dark lines over the boulders, outlines in the light of a cave's way out** (seen in `play-05`; found on the PC with `gpu2d=2 gpu3d=2`, our 3D next to
+melonDS's; the fix not yet seen on the Vita). Two faults in `src/gpu3d`. The first line of a texture falls right on its edge, and the GPU's interpolation
+could come out just short of it: in a texture that repeats, that is its last line, the boulder's dark foot drawn above it, for as long as it stayed at that place
+on the screen. The coordinates are now half a sixteenth of a texel further in (of 0, 0.5, 1 and 2, the nearest to melonDS's picture). And edge marking
+outlined what a texture cuts out, where the DS marks only a polygon's own edges. What looks like broken textures in the 3D at a change of place (the old
+place drawn with the new one's textures) is the game's own, and hidden by its fade.
 
 **Link's shadow flickers** (seen from run 31 on, first taken for the whole picture). The shadow lies flat on the ground and
 asks for the "equal" depth test (polygon attribute bit 14), which on the DS passes within a margin: 0xFF either side with

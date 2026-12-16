@@ -33,6 +33,7 @@ void finish();
 struct Counts {
     uint64_t mixes = 0, given = 0;       // of them, given to the thread
     uint64_t taken_back = 0, waits = 0;  // not begun when needed; begun and not done yet
+    uint64_t taken_back_us = 0, waits_us = 0;  // what those two took of the emulation
     uint64_t unforeseen = 0;             // reads of memory the copy had not foreseen (should be none)
 };
 extern Counts counts;

@@ -24,4 +24,9 @@ for line in open(order):
             names.append((stem or "") + args.replace("m", "y"))
 first = "".join(f"    *(.text.{n})\n" for n in dict.fromkeys(names))
 at = script.index("    *(.text.unlikely ")
-open(out, "w").write(script[:at] + first + script[at:])
+script = script[:at] + first + script[at:]
+# Room after the code for the tables vita-elf-create adds ("Cannot allocate ... bytes for SCE data"): else there is only what
+# rounding up to the data's address happens to leave.
+data = "  . = DATA_SEGMENT_ALIGN ("
+assert script.count(data) == 1
+open(out, "w").write(script.replace(data, "  . = . + 0x4000;\n" + data))

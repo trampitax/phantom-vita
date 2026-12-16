@@ -5,6 +5,7 @@
 #include "vec.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <thread>
 
@@ -566,12 +567,13 @@ void mix(void* that, u32 cycles) {
 
 void finish() {
     if (g_state.load(std::memory_order_acquire) != kIdle) {
-        if (begin_job()) {
-            counts.taken_back++;
-        } else {
-            counts.waits++;
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ours = begin_job();
+        if (!ours)
             while (g_state.load(std::memory_order_acquire) != kIdle) gx::spin();
-        }
+        (ours ? counts.taken_back : counts.waits)++;
+        (ours ? counts.taken_back_us : counts.waits_us) +=
+            uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
     }
     if (const int count = written.count) {
         written.count = 0;
