@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <string>
 
+#include "pad.hpp"
+
 namespace ui {
 
 struct Progress {
@@ -22,6 +24,7 @@ void init(bool gpu);
 void play_init(int layout);
 void play_layout(int layout);
 void play_text(int line, const char* text);
+void play_marks(const play::Mark* marks, int count);  // up to play::kMostMarks
 // The current phase, as one line ("Reading the ROM", "Measuring", an error...).
 void status(const char* text);
 void progress(const Progress& p);
@@ -36,6 +39,7 @@ inline void init(bool) {}
 inline void play_init(int) {}
 inline void play_layout(int) {}
 inline void play_text(int, const char*) {}
+inline void play_marks(const play::Mark*, int) {}
 inline void status(const char*) {}
 inline void progress(const Progress&) {}
 inline void screens(const uint32_t*, const uint32_t*) {}

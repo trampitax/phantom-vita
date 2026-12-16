@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <thread>
 
 #include "gx.hpp"
@@ -55,6 +57,25 @@ bool PlayHost::on_frame(const ntr::Frame& f) {
     last_ = now;
     measure(now, float(f.emu_ms));
     if (keeper_.frame()) ui::play_text(3, "saved");
+#ifndef __vita__
+    // PH_PLAY_SHOTS=folder,from,to,step: the two screens at those refreshes, as .ppm (the checks; gpu2d=0)
+    if (const char* shots = std::getenv("PH_PLAY_SHOTS")) {
+        char dir[300];
+        unsigned from = 0, to = 0, step = 1;
+        if (std::sscanf(shots, "%299[^,],%u,%u,%u", dir, &from, &to, &step) == 4 && frames_ >= from && frames_ <= to && step &&
+            (frames_ - from) % step == 0 && f.top && f.bottom) {
+            if (std::FILE* o = std::fopen((std::string(dir) + "/" + std::to_string(frames_) + ".ppm").c_str(), "wb")) {
+                std::fprintf(o, "P6 256 384 255\n");
+                for (int i = 0; i < 2 * 256 * 192; i++) {
+                    const uint32_t c = i < 256 * 192 ? f.top[i] : f.bottom[i - 256 * 192];
+                    const unsigned char rgb[3] = {(unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c};
+                    std::fwrite(rgb, 1, 3, o);
+                }
+                std::fclose(o);
+            }
+        }
+    }
+#endif
     input();
     if (quit_ || failed_ || (o_.frames && frames_ >= o_.frames)) return keeper_.hurry(), false;
     if (o_.pace) {
@@ -75,9 +96,16 @@ void PlayHost::input() {
     leaving_ = (held & kLeave) == kLeave ? leaving_ + 1 : 0;
     if (leaving_ >= 120) quit_ = true;
 
+    // What upstream's hooks do not do (moves.hpp); with an item ready, the right stick aims it.
+    int mx = 0, my = 0;
+    const bool mine = moves_.step(*rt_, p, held, pressed, mx, my);
+    show_aim();
+
     // The right stick: something to hold (up, down) or to do once (left, right).
     int way = 0;
-    if (std::hypot(p.rx, p.ry) > (right_ ? 0.5f : 0.75f))
+    if (moves_.aiming()) aimed_ = true;
+    else if (std::hypot(p.rx, p.ry) < 0.3f) aimed_ = false;  // (back at rest after the aiming)
+    if (!aimed_ && std::hypot(p.rx, p.ry) > (right_ ? 0.5f : 0.75f))
         way = right_ ? right_ : std::fabs(p.ry) > std::fabs(p.rx) ? (p.ry < 0 ? 1 : 3) : (p.rx > 0 ? 2 : 4);
     if (way != right_) {
         if (way == 2) {
@@ -92,21 +120,47 @@ void PlayHost::input() {
         }
         right_ = way;
     }
-    ntr::set_mic_blow(way == 1);
-    ntr::set_mic_sample(way == 1);
+    ntr::set_mic_blow(way == 1 || moves_.blow());
+    ntr::set_mic_sample(way == 1 || moves_.blow());
     ntr::set_lid_closed(way == 3);
 
     // Link's moves, in the game (before Layout takes their buttons from what the game sees).
     ph::padhooks::set_stick(p.lx, p.ly);
     ph::padhooks::set_buttons(held, pressed);
     buttons_.step(held, pressed);
-    // A finger comes first; then A's tap in front of Link.
+    // A finger comes first; then the touches of moves.hpp, and A's tap in front of Link.
     int tx = p.tx, ty = p.ty, ax = 0, ay = 0;
     bool touching = p.touching;
+    if (mine && !touching) touching = true, tx = mx, ty = my;
     if (ph::padhooks::tap(ax, ay) && !touching) touching = true, tx = ax, ty = ay;
     rt_->set_buttons(held, pressed);
     if (touching) rt_->touch(std::clamp(tx, 0, 255), std::clamp(ty, 0, 191));
     else rt_->release_touch();
+}
+
+// The item's reticle, its line or path, over the bottom screen.
+void PlayHost::show_aim() {
+    const ntr::AimHud& h = moves_.hud();
+    if (!h.shown && !marks_shown_) return;
+    marks_shown_ = h.shown;
+    Mark m[kMostMarks];
+    int n = 0;
+    const auto add = [&](float x, float y, float size, bool bright) {
+        if (n < kMostMarks && x >= 0 && x <= 255 && y >= 0 && y <= 191) m[n++] = {x, y, size, bright};
+    };
+    if (h.shown) {
+        for (int i = 0; i < h.trail; i++) add(h.trail_x[i], h.trail_y[i], 2, true);
+        if (h.line)
+            for (int i = 1; i < 8; i++) add(h.line_x + (h.x - h.line_x) * i / 8, h.line_y + (h.y - h.line_y) * i / 8, 1.5f, true);
+        if (h.mark) add(h.mark_x, h.mark_y, 4, true);
+        for (int i = 0; i < 4; i++) {
+            const float dx = i == 0 ? -5.0f : i == 1 ? 5.0f : 0.0f, dy = i == 2 ? -5.0f : i == 3 ? 5.0f : 0.0f;
+            add(h.x + dx, h.y + dy, 4, false);
+            add(h.x + dx, h.y + dy, 2.5f, true);
+        }
+        add(h.x, h.y, h.down ? 4 : 2, true);
+    }
+    ui::play_marks(m, n);
 }
 
 void PlayHost::measure(double now, float emu_ms) {

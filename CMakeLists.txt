@@ -105,13 +105,14 @@ set_source_files_properties(${PH_ARM7_SRC} ${PH_ARM7_NONE} PROPERTIES COMPILE_OP
 
 add_executable(ph_bench
   ${PH_ARM7_SRC} src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/arm9/calls.cpp src/arm9/memory.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp
-  src/play/play_host.cpp src/play/keeper.cpp ${PH_SRC}/ph_actions.cpp
+  src/play/play_host.cpp src/play/keeper.cpp src/play/moves.cpp ${PH_SRC}/ph_actions.cpp ${PH_SRC}/ph_aim.cpp ${NTR_ENGINE_SRC}/item_aim.cpp ${NTR_ENGINE_SRC}/stroke.cpp ${NTR_ENGINE_SRC}/touch_seq.cpp
   ${PH_SRC}/ph_game.cpp ${PH_SRC}/ph_hooks.cpp ${PH_SRC}/ph_pad_hooks.cpp ${PH_SRC}/ph_text.cpp
   ${PH_SRC}/ph_warp.cpp ${PH_SRC}/ph_temple.cpp ${PH_HD_FONT_SRC})
 target_include_directories(ph_bench PRIVATE src/bench src/play src/arm7 src/arm9 src/gx src/spu src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
 target_compile_options(ph_bench PRIVATE -O2)
 # (melonDS's geometry and sound count on signed numbers that wrap around)
 set_source_files_properties(src/gx/gx.cpp src/spu/spu.cpp src/arm7/arm7.cpp PROPERTIES COMPILE_OPTIONS -fwrapv)
+set_source_files_properties(src/play/moves.cpp PROPERTIES COMPILE_OPTIONS -Wno-multichar)
 # The runtime and melonDS call each other: listed twice for linkers that search each archive once ($<LINK_GROUP:RESCAN>
 # is not offered for the Vita platform).
 target_link_libraries(ph_bench PRIVATE ph_game ntr_runtime melonds_core ntr_runtime melonds_core ntr_common)
@@ -120,6 +121,8 @@ target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS3GPU11SetRendererEOS
 # The DS's memories at aligned addresses (src/arm9/memory.cpp).
 target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS3NDSC1EONS_7NDSArgsEiPv"
   "-Wl,--wrap=_ZN7melonDS3NDSC2EONS_7NDSArgsEiPv")
+# The sword's button kept until the game looks (src/play/moves.cpp).
+target_link_options(ph_bench PRIVATE "-Wl,--wrap=ph_pad_slash")
 # The geometry engine on a thread of its own (src/gx/gx.cpp): the two meet before melonDS takes its state.
 foreach(sym _ZN7melonDS5GPU3D6VBlankEv _ZN7melonDS5GPU3D5ResetEv _ZN7melonDS5GPU3D11DoSavestateEPNS_9SavestateE)
   target_link_options(ph_bench PRIVATE "-Wl,--wrap=${sym}")

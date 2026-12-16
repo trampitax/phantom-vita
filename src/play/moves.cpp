@@ -1,0 +1,182 @@
+#include "moves.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include "ntr/recomp.h"
+#include "ph_aim.hpp"
+#include "ph_pad_hooks.hpp"
+
+namespace {
+
+// The sword's press, kept for the hook (refreshes left): a little longer than what is left of a stroke after its first half.
+constexpr int kKept = 20;
+int g_stroke = 0;
+
+}  // namespace
+
+extern "C" int __real_ph_pad_slash(NtrCpu* c);
+
+// Where the game found no stroke of the stylus (ph_pad_hooks.cpp): ours is the press kept from before.
+extern "C" int __wrap_ph_pad_slash(NtrCpu* c) {
+    if (__real_ph_pad_slash(c)) {
+        g_stroke = 0;
+        ntr_wr32(c, c->r[5], 2);  // (the wide one)
+        return 1;
+    }
+    if (!g_stroke) return 0;
+    g_stroke = 0;
+    ntr_wr32(c, c->r[5], 2);
+    c->r[0] = 1;
+    return 1;
+}
+
+namespace play {
+
+namespace {
+
+constexpr uint32_t kDpad = ntr::KeyUp | ntr::KeyDown | ntr::KeyLeft | ntr::KeyRight;
+constexpr uint32_t kItemKeys = ntr::KeyL | ntr::KeyR;
+constexpr float kThrow = 80;       // how far a throw is asked for, in the touch screen's pixels
+constexpr float kAhead = 30;       // ... and what he stands against (about a unit of the world)
+constexpr int kThrowTouch = 6;     // refreshes (the game reads the screen once in three)
+constexpr int kStop = 6;           // ... he is made to stand before such a touch
+constexpr int kAfter = 12;         // ... and after it, or the stick held would have him walk away again
+constexpr int kStand = kStop + 8 + kAfter;  // the same for upstream's circle: its press seen, then its four of touch
+
+constexpr bool ram(uint32_t a) { return a >= 0x02000000 && a < 0x02400000; }
+
+// What is around Link, from the game's list of actors (the addresses: ph_pad_hooks.cpp).
+enum class Near { Nothing, Held, Ahead };
+Near near(ntr::Runtime& rt, float way_x, float way_y) {
+    const uint32_t mgr = rt.peek32(0x027E0FE4);
+    if (!ram(mgr)) return Near::Nothing;
+    const uint32_t table = rt.peek32(mgr + 0x10);
+    if (!ram(table)) return Near::Nothing;
+    const uint32_t count = std::min({(rt.peek32(mgr + 4) & 0xFFFF) + 1, rt.peek32(mgr) & 0xFFFF, uint32_t(1024)});
+    const auto q12 = [&](uint32_t a) { return double(int32_t(rt.peek32(a))) / 4096; };
+    const double lx = q12(0x027E0F94), ly = q12(0x027E0F98), lz = q12(0x027E0F9C);
+    Near found = Near::Nothing;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t a = rt.peek32(table + 4 * i);
+        if (!ram(a)) continue;
+        const uint32_t type = rt.peek32(a + 4);
+        // (not Ciela, nor what Link has thrown or shot, nor a place to dig, which is not seen)
+        static constexpr uint32_t kSkip[] = {0, 'NULL', 'NAVI', 'FCNV', 'WSNV', 'PLDM', 'ARRW', 'BOMB', 'BMTY', 'DGTG'};
+        const bool skip = std::find(std::begin(kSkip), std::end(kSkip), type) != std::end(kSkip);
+        const double dx = q12(a + 0x48) - lx, dz = q12(a + 0x50) - lz, d = std::hypot(dx, dz), size = q12(a + 0x88);
+        // (a bomb is held too)
+        if (d < 1.5 && q12(a + 0x4C) - ly > 0.75 && (!skip || type == 'BOMB')) return Near::Held;
+        if (skip || size <= 0 || d < 0.001 || d - size > 0.9) continue;
+        if ((dx * way_x + dz * way_y) / d > 0.7) found = Near::Ahead;
+    }
+    return found;
+}
+
+}  // namespace
+
+bool Moves::step(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, int& x, int& y) {
+    const uint32_t control = rt.peek32(0x027E0FB8);  // gPlayerControl; +0x7C: Link moves this refresh
+    const bool free = ram(control) && (rt.peek32(control + 0x7C) & 0xFF);
+    const bool message = rt.peek32(0x027E0C6C) & 0xFF;
+    blow_ = false;
+
+    // The item held ready.
+    const uint32_t shoulders = held & kItemKeys;
+    if (!(shoulders & ready_)) ready_ = shoulders & (~shoulders + 1);
+    const uint32_t game_held = (held & ~kItemKeys) | ready_;
+    const ntr::AimCtx ctx = ph::aim::context([&rt](uint32_t a) { return rt.peek32(a); }, game_held, free);
+    aiming_ = free && ready_ && !message && ntr::ItemAim::supports(ctx.profile);
+    if (aiming_) {
+        ntr::AimRaw raw;
+        raw.lx = p.lx, raw.ly = p.ly, raw.rx = p.rx, raw.ry = p.ry;
+        raw.rt = (shoulders & ~ready_) ? 1.0f : 0.0f;
+        raw.lt = (held & ntr::KeyY) ? 1.0f : 0.0f;
+        raw.a_held = held & ntr::KeyA, raw.b_pressed = pressed & ntr::KeyB;
+        const ntr::AimOut out = aim_.step(ctx, raw, ntr::AimTuning{});
+        hud_ = out.hud, blow_ = out.blow;
+        if (out.suppress_move) p.lx = p.ly = 0, held &= ~kDpad;
+        constexpr uint32_t kTaken = ntr::KeyA | ntr::KeyB | ntr::KeyY;
+        held = (held & ~(kItemKeys | kTaken)) | ready_;
+        pressed &= ~(kTaken | (kItemKeys & ~ready_));
+        g_stroke = 0, tap_left_ = stand_left_ = wait_left_ = after_left_ = 0;
+        x = out.touch.x, y = out.touch.y;
+        return out.touch.on;
+    }
+    if (aim_.profile() != ntr::AimProfile::None) aim_.reset();
+    hud_ = {};
+
+    // The sword.
+    if (g_stroke > 0) g_stroke--;
+    if ((pressed & ntr::KeyB) && !message) g_stroke = kKept;
+    if (message) g_stroke = 0;
+
+    // Circle.
+    float way_x = p.lx, way_y = p.ly;
+    bool walking = std::hypot(way_x, way_y) > 0.25f;
+    if (!walking && (held & kDpad)) {
+        way_x = float(!!(held & ntr::KeyRight)) - float(!!(held & ntr::KeyLeft));
+        way_y = float(!!(held & ntr::KeyDown)) - float(!!(held & ntr::KeyUp));
+        walking = way_x != 0 || way_y != 0;
+    }
+    if (!walking && !ph::padhooks::link_facing(way_x, way_y)) way_x = 0, way_y = 1;
+    const float length = std::hypot(way_x, way_y);
+    way_x /= length, way_y /= length;
+    // What he walks against and cannot pass: barrels, pots, signs and chests are the map's, not in the game's list of
+    // actors, so this is how they are known. It counts until he leaves the place.
+    const auto q12 = [&rt](uint32_t a) { return double(int32_t(rt.peek32(a))) / 4096; };
+    const double px = q12(0x027E0F94), pz = q12(0x027E0F9C);
+    const int at = refresh_++ % kPast;
+    if (walking && free && !message) {
+        // (he runs 0.45 in so many refreshes, and slides around a barrel at less than half of it)
+        const bool runs = !(held & ntr::KeyY) && ((held & kDpad) || std::hypot(p.lx, p.ly) >= 0.6f);
+        pushing_ = std::min(pushing_ + 1, kPast + 1);
+        if (pushing_ > kPast && std::hypot(px - past_x_[at], pz - past_z_[at]) < (runs ? 0.22 : 0.06))
+            against_ = true, against_x_ = px, against_z_ = pz, against_way_x_ = way_x, against_way_y_ = way_y;
+    } else {
+        pushing_ = 0;
+    }
+    past_x_[at] = px, past_z_[at] = pz;
+    if (against_ && std::hypot(px - against_x_, pz - against_z_) > 0.3) against_ = false;
+
+    if ((pressed & ntr::KeyA) && !message) {
+        // (the world's way: the camera may look another way; the game has Link's own in both)
+        float face_x = 0, face_y = 1;
+        double turn = 0;
+        if (ph::padhooks::link_facing(face_x, face_y))
+            turn = double(rt.peek32(0x027E0FAC) & 0xFFFF) * (6.283185307179586 / 65536) - std::atan2(face_x, face_y);
+        const double to = std::atan2(way_x, way_y) + turn;
+        const Near what = near(rt, float(std::sin(to)), float(std::cos(to)));
+        int lx = 0, ly = 0;
+        act_ = false;
+        if (what == Near::Held && ph::padhooks::link_on_screen(lx, ly)) {
+            // (no farther than the screen's edge, the way kept)
+            float far = kThrow;
+            if (way_x > 0.01f) far = std::min(far, (250 - lx) / way_x);
+            if (way_x < -0.01f) far = std::min(far, (5 - lx) / way_x);
+            if (way_y > 0.01f) far = std::min(far, (186 - ly) / way_y);
+            if (way_y < -0.01f) far = std::min(far, (5 - ly) / way_y);
+            tap_x_ = int(std::lround(lx + way_x * far)), tap_y_ = int(std::lround(ly + way_y * far)), tap_left_ = kThrowTouch;
+            pressed &= ~ntr::KeyA;
+        } else if (what == Near::Ahead && (against_ || !walking)) {
+            if (walking) stand_left_ = kStand, pressed &= ~ntr::KeyA;  // (pressed once he has stopped)
+        } else if (free && against_ && way_x * against_way_x_ + way_y * against_way_y_ > 0.7f &&
+                   ph::padhooks::link_on_screen(lx, ly)) {
+            tap_x_ = std::clamp(int(std::lround(lx + way_x * kAhead)), 0, 255);
+            tap_y_ = std::clamp(int(std::lround(ly + way_y * kAhead)), 0, 191), tap_left_ = kThrowTouch;
+            // (walking, he must have stopped, or the touch is taken for the stylus leading him on)
+            wait_left_ = walking ? kStop : 0, act_ = true;
+            pressed &= ~ntr::KeyA;
+        }
+    }
+    if (after_left_ > 0) after_left_--;
+    if (tap_left_ > 0 || stand_left_ > 0 || after_left_ > 0) p.lx = p.ly = 0, held &= ~kDpad;
+    if (stand_left_ > 0 && --stand_left_ == kStand - kStop) pressed |= ntr::KeyA;
+    if (tap_left_ == 0) return false;
+    if (wait_left_ > 0) return wait_left_--, false;
+    if (--tap_left_ == 0 && act_) after_left_ = kAfter;
+    x = tap_x_, y = tap_y_;
+    return true;
+}
+
+}  // namespace play

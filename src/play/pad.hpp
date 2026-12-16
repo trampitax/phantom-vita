@@ -28,6 +28,13 @@ struct Pad {
     int tx = 0, ty = 0;    // on the DS's touch screen
 };
 
+// Marks over the bottom screen (an item's aim), in the DS's pixels: squares `size` wide around x, y.
+struct Mark {
+    float x, y, size;
+    bool bright;
+};
+constexpr int kMostMarks = 72;
+
 // A finger at x, y of the display, on the bottom screen of `r`: where on the DS's. `held`: it was on it already, and may
 // leave by its edges (a line drawn up to the edge of the map).
 inline bool to_ds(const Rect& r, int x, int y, bool held, int& tx, int& ty) {

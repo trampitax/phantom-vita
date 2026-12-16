@@ -6,7 +6,9 @@
 #include <pthread.h>
 #include <vitaGL.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -26,6 +28,8 @@ constexpr int kDsX = 40, kDsTopY = 64, kDsBottomY = 64 + 192 + 16;
 // set_screens, under a lock: top, bottom
 pthread_mutex_t g_rects_mutex = PTHREAD_MUTEX_INITIALIZER;
 play::Rect g_rects[2] = {{kDsX, kDsTopY, kDsW, kDsH}, {kDsX, kDsBottomY, kDsW, kDsH}};
+play::Mark g_marks[play::kMostMarks];
+int g_mark_count = 0;
 bool g_scaled = false;  // (set before start: the shader that blends)
 
 // ---- the triple buffer: the emulation thread writes one slot, the present thread reads another, the third waits ----
@@ -124,7 +128,7 @@ bool g_direct = false;  // the textures are written in place (linear, as checked
 std::atomic<bool> g_failed{false}, g_up{false};
 
 // ---- GL ----
-GLuint g_tex_panel = 0, g_tex_top = 0, g_tex_bottom = 0;
+GLuint g_tex_panel = 0, g_tex_top = 0, g_tex_bottom = 0, g_tex_mark[2] = {};  // (dark, bright)
 // Each texture's memory, when it can be written in place: its rows `stride` bytes apart.
 struct Direct {
     uint8_t* data = nullptr;
@@ -246,6 +250,21 @@ void quad(GLuint prog, GLuint tex, int x, int y, int w, int h, float v_top = 0.0
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
+// An item's aim over the bottom screen (set_marks).
+void draw_marks() {
+    play::Mark marks[play::kMostMarks];
+    pthread_mutex_lock(&g_rects_mutex);
+    const int n = g_mark_count;
+    for (int i = 0; i < n; i++) marks[i] = g_marks[i];
+    const play::Rect r = g_rects[1];
+    pthread_mutex_unlock(&g_rects_mutex);
+    for (int i = 0; i < n; i++) {
+        const float by = float(r.w) / kDsW, side = marks[i].size * by;
+        quad(g_prog_rgba, g_tex_mark[marks[i].bright], int(r.x + (marks[i].x + 0.5f) * by - side / 2),
+             int(r.y + (marks[i].y + 0.5f) * by - side / 2), int(side + 0.5f), int(side + 0.5f));
+    }
+}
+
 uint64_t now_us() { return sceKernelGetProcessTimeWide(); }
 
 // The console's shader compiler's own messages (vitaGL gives glGetShaderInfoLog nothing for Cg): into the log.
@@ -287,6 +306,12 @@ bool init_gl() {
     g_dir_top = direct(kDsW);
     g_tex_bottom = texture(kDsW, kDsH);
     g_dir_bottom = direct(kDsW);
+    for (int i = 0; i < 2; i++) {
+        uint32_t colour[8 * 8];
+        std::fill(std::begin(colour), std::end(colour), i ? 0xFF60E8FFu : 0xFF202020u);
+        g_tex_mark[i] = texture(8, 8);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 8, 8, GL_RGBA, GL_UNSIGNED_BYTE, colour);
+    }
     g_direct = g_dir_panel.data && g_dir_top.data && g_dir_bottom.data;
     std::fprintf(stderr, "present: textures written %s (strides %u, %u)\n", g_direct ? "in place" : "by glTexSubImage2D",
                  g_dir_panel.stride, g_dir_top.stride);
@@ -433,6 +458,7 @@ int thread_main(SceSize, void*) {
                 }
                 quad(prog, g_composer.texture(), r.x, r.y, r.w, r.h, v0, v1);
             }
+            draw_marks();
         } else if (have_frame) {
             quad(g_prog_bgra, g_tex_top, kDsX, kDsTopY, kDsW, kDsH);
             quad(g_prog_bgra, g_tex_bottom, kDsX, kDsBottomY, kDsW, kDsH);
@@ -486,6 +512,13 @@ void set_screens(const play::Rect& top, const play::Rect& bottom) {
     g_rects[0] = top, g_rects[1] = bottom;
     pthread_mutex_unlock(&g_rects_mutex);
     g_scaled = true;
+}
+
+void set_marks(const play::Mark* marks, int count) {
+    pthread_mutex_lock(&g_rects_mutex);
+    g_mark_count = count < play::kMostMarks ? count : play::kMostMarks;
+    for (int i = 0; i < g_mark_count; i++) g_marks[i] = marks[i];
+    pthread_mutex_unlock(&g_rects_mutex);
 }
 
 void set_gpu3d_tests(int profile, bool repeat, int check) {

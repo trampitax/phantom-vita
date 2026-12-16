@@ -2,12 +2,13 @@
 //
 //   left stick, D-pad   Link walks (a little) or runs        circle   A: talk, pick up; rolls, when moving
 //   cross               B: the sword                         triangle X: the spin attack     square Y: walk
-//   L, R                the DS's: hold the item ready        touch    the stylus, on the bottom screen
+//   L or R held         the item ready: the right stick aims it, the other of L and R (or circle) uses it, cross cancels
+//   touch               the stylus, on the bottom screen
 //   Start, Select       the DS's                             Start + Select, two seconds: leave, with the report
 //   right stick         up: blow into the microphone; down: the DS closed while held;
 //                       right: the next screen layout; left: mark this moment in the log as slow
 //
-// Link's moves are upstream's hooks in the game (ph_pad_hooks.hpp): the game itself is stylus only.
+// Link's moves are upstream's hooks in the game (ph_pad_hooks.hpp), and moves.hpp: the game itself is stylus only.
 #pragma once
 
 #include <array>
@@ -17,6 +18,7 @@
 #include <vector>
 
 #include "keeper.hpp"
+#include "moves.hpp"
 #include "ntr/runtime.hpp"
 #include "pacer.hpp"
 #include "pad.hpp"
@@ -48,6 +50,7 @@ public:
 
 private:
     void input();
+    void show_aim();
     void measure(double now, float emu_ms);
     void second(double now);
     void mark();
@@ -56,6 +59,9 @@ private:
     Keeper& keeper_;
     ntr::Runtime* rt_ = nullptr;
     ph::actions::Layout buttons_;
+    Moves moves_;
+    bool aimed_ = false;  // the right stick was an item's, and is not back at rest
+    bool marks_shown_ = false;
     Pacer pacer_;
     int layout_;
     bool failed_ = false, quit_ = false;

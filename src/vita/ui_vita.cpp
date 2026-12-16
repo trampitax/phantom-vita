@@ -139,7 +139,7 @@ void play_draw() {
         text(wide ? r.x + (i % 2) * 480 : r.x, r.y + (wide ? i / 2 : i) * 28, i == 0 ? 2 : 1, i == 0 ? kText : kDim, play_lines[i]);
     if (!wide) {
         static const char* const kHelp[] = {"right stick", "  up     blow / shout", "  down   close the DS", "  right  other layout",
-                                            "  left   mark as slow", "", "start + select, 2 s:", "  leave"};
+                                            "  left   mark as slow", "hold L: item, R uses", "start + select, 2 s:", "  leave"};
         for (int i = 0; i < 8; i++) text(r.x, r.y + 200 + i * 14, 1, kBar, kHelp[i]);
     }
     dirty = true;
@@ -169,6 +169,8 @@ void play_layout(int layout) {
     play_draw();
     present::set_screens(play::kLayout[layout].top, play::kLayout[layout].bottom);
 }
+
+void play_marks(const play::Mark* marks, int count) { present::set_marks(marks, count); }
 
 void play_text(int l, const char* s) {
     if (l < 0 || l >= 4 || std::strcmp(play_lines[l], s) == 0) return;

@@ -43,6 +43,9 @@ bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty);
 // its edges blended over one of the display's, no more. (The bench's: both at 1x.) With set_compose.
 void set_screens(const play::Rect& top, const play::Rect& bottom);
 
+// Marks drawn over the bottom screen from the next picture on (play::Mark), copied. With set_screens.
+void set_marks(const play::Mark* marks, int count);
+
 // The two DS screens (256x192, 0xAARRGGBB), copied: they may be reused once this returns. (Not with set_compose.)
 void frame(const uint32_t* top, const uint32_t* bottom);
 
