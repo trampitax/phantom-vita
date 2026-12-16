@@ -154,6 +154,16 @@ using u32 = uint32_t;
         return __real_##sym(t, a);                        \
     }
 
+#define PROBE_READ32(sym)                                 \
+    extern "C" u32 __real_##sym(melonDS::NDS* t, u32 a);  \
+    extern "C" u32 __wrap_##sym(melonDS::NDS* t, u32 a) { \
+        Scope scope(bench::kIo9);                         \
+        u32 v;                                            \
+        if (gx::clip_matrix(*t, a & ~3u, v)) return v;    \
+        before_read(t, a);                                \
+        return __real_##sym(t, a);                        \
+    }
+
 // (the ARM7's run by src/arm7, or by melonDS's interpreter: probes_arm7)
 bool g_arm7_ours = true;
 void (*g_arm7_after)(melonDS::ARMv4&) = nullptr;
@@ -211,7 +221,7 @@ PROBE_THEN(kSystem, _ZN7melonDS3NDS9RunSystemEy, (melonDS::NDS* t, unsigned long
 #endif
 PROBE_READ(u8, _ZN7melonDS3NDS9ARM9Read8Ej)
 PROBE_READ(u16, _ZN7melonDS3NDS10ARM9Read16Ej)
-PROBE_READ(u32, _ZN7melonDS3NDS10ARM9Read32Ej)
+PROBE_READ32(_ZN7melonDS3NDS10ARM9Read32Ej)
 PROBE_WRITE(kIo9, _ZN7melonDS3NDS10ARM9Write8Ejh, (melonDS::NDS* t, u32 a, u8 v), (t, a, v),
            arm7::after_arm9_write(*t, a))
 PROBE_WRITE(kIo9, _ZN7melonDS3NDS11ARM9Write16Ejt, (melonDS::NDS* t, u32 a, u16 v), (t, a, v),
@@ -219,7 +229,7 @@ PROBE_WRITE(kIo9, _ZN7melonDS3NDS11ARM9Write16Ejt, (melonDS::NDS* t, u32 a, u16 
 PROBE_WRITE32(_ZN7melonDS3NDS11ARM9Write32Ejj)
 PROBE_READ(u8, _ZN7melonDS3NDS11ARM9IORead8Ej)
 PROBE_READ(u16, _ZN7melonDS3NDS12ARM9IORead16Ej)
-PROBE_READ(u32, _ZN7melonDS3NDS12ARM9IORead32Ej)
+PROBE_READ32(_ZN7melonDS3NDS12ARM9IORead32Ej)
 PROBE_WRITE(kIo9, _ZN7melonDS3NDS12ARM9IOWrite8Ejh, (melonDS::NDS* t, u32 a, u8 v), (t, a, v),
            arm7::after_arm9_write(*t, a))
 PROBE_WRITE(kIo9, _ZN7melonDS3NDS13ARM9IOWrite16Ejt, (melonDS::NDS* t, u32 a, u16 v), (t, a, v),

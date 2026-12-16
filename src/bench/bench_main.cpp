@@ -763,8 +763,9 @@ void* bench_thread(void* p) {
                       (unsigned long long)c.inside, (unsigned long long)c.clipped);
         report += line;
         if (a.gx_instant) {
-            std::snprintf(line, sizeof line, "geometry taking no time, %s; %llu waits for it\n",
-                          a.gx_instant >= 2 ? "on its own thread" : "in place", (unsigned long long)c.waits);
+            std::snprintf(line, sizeof line, "geometry taking no time, %s; %llu waits for it; %llu words of the matrix read without (%llu wrong)\n",
+                          a.gx_instant >= 2 ? "on its own thread" : "in place", (unsigned long long)c.waits,
+                          (unsigned long long)c.matrix_reads, (unsigned long long)c.matrix_wrong);
             report += line;
         }
         std::snprintf(line, sizeof line, "waits: %llu loops cut short, %llu turns not taken\n",
