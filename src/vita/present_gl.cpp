@@ -476,16 +476,19 @@ int thread_main(SceSize, void*) {
             const bool wide = g_wide_bottom && g_wide_frame;
             pthread_mutex_unlock(&g_rects_mutex);
             const int margin = g_composer.margin();
-            const float size = float(kDsW + 2 * margin);
-            // each screen's part of the texture: left, right, top, bottom
-            float part[2][4];
+            const float across = float(g_composer.width()), down = float(g_composer.height());
+            // each screen's part of the texture: left, right, top, bottom; and in texels, left, top, width, height
+            float part[2][4], texels[2][4];
             for (int screen = 0; screen < 2; screen++) {
                 const int e = screen == 0 ? g_top_engine : 1 - g_top_engine;
-                float* p = part[screen];
+                const gpu2d::Composer::Area a = g_composer.area(e);
                 const bool whole = screen == 1 && wide;
-                p[0] = whole ? 0.0f : margin / size, p[1] = whole ? 1.0f : (margin + kDsW) / size;
-                p[2] = e * 0.5f, p[3] = e * 0.5f + 0.5f;
-                if (g_flip) p[2] = 1.0f - p[2], p[3] = 1.0f - p[3];
+                float *p = part[screen], *t = texels[screen];
+                t[0] = whole ? 0.0f : float(margin * a.scale), t[2] = whole ? float(a.w) : float(kDsW * a.scale);
+                t[1] = float(a.y), t[3] = float(a.h);
+                p[0] = t[0] / across, p[1] = (t[0] + t[2]) / across;
+                p[2] = t[1] / down, p[3] = (t[1] + t[3]) / down;
+                if (g_flip) p[2] = 1.0f - p[2], p[3] = 1.0f - p[3], t[1] = down - t[1] - t[3];
             }
             for (int screen = 1; screen >= 0; screen--) {
                 const play::Rect r = rects[screen];
@@ -495,10 +498,11 @@ int thread_main(SceSize, void*) {
                 if (g_prog_scaled) {
                     prog = g_prog_scaled;
                     glUseProgram(prog);
-                    const float low = std::min(p[2], p[3]) * 2 * kDsH, left = p[0] * size, across = (p[1] - p[0]) * size;
-                    glUniform4f(g_scaled_rows, left + 0.5f, low + 0.5f, left + across - 0.5f, low + kDsH - 0.5f);
-                    glUniform2f(g_scaled_by, float(r.w) / across, float(r.h) / kDsH);
-                    glUniform2f(g_scaled_size, size, 2.0f * kDsH);
+                    const float* t = texels[screen];
+                    glUniform4f(g_scaled_rows, t[0] + 0.5f, t[1] + 0.5f, t[0] + t[2] - 0.5f, t[1] + t[3] - 0.5f);
+                    // (a picture finer than its place on the display: plain bilinear)
+                    glUniform2f(g_scaled_by, std::max(float(r.w) / t[2], 1.0f), std::max(float(r.h) / t[3], 1.0f));
+                    glUniform2f(g_scaled_size, across, down);
                     glUniform2f(g_scaled_over, screen == 0 ? opacity : 1.0f, 0.0f);
                     // what is under: from this rectangle's place in the texture to the display's, to the other's
                     const play::Rect& b = rects[1];

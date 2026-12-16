@@ -153,7 +153,35 @@ bool FastComposer::init(bool flip, int extra, const std::string& dump_prefix, st
     return true;
 }
 
+bool FastComposer::set_scale(int scale, std::string& notes) {
+    if (scale != 1 && scale != 2) return false;
+    if (scale == 2 && !fine_) {
+        while (glGetError() != GL_NO_ERROR) {}
+        glGenTextures(1, &fine_);
+        glBindTexture(GL_TEXTURE_2D, fine_);
+        image(width_ * 2, 384 * 2, nullptr);
+        filter(GL_CLAMP_TO_EDGE);
+        glGenFramebuffers(1, &fine_fbo_);
+        glBindFramebuffer(GL_FRAMEBUFFER, fine_fbo_);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fine_, 0);
+        const bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE && glGetError() == GL_NO_ERROR;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (!ok) {
+            notes += "gpu2d: no room for a finer picture\n";
+            glDeleteFramebuffers(1, &fine_fbo_);
+            glDeleteTextures(1, &fine_);
+            fine_ = fine_fbo_ = 0;
+            return false;
+        }
+    }
+    scale_ = scale;
+    return true;
+}
+
 void FastComposer::shutdown() {
+    glDeleteFramebuffers(1, &fine_fbo_);
+    glDeleteTextures(1, &fine_);
+    fine_ = fine_fbo_ = 0, scale_ = 1;
     for (Picture& p : pictures_) glDeleteTextures(1, &p.texture);
     pictures_.clear();
     glDeleteFramebuffers(4, bg_fbo_);
@@ -348,7 +376,9 @@ void FastComposer::backgrounds(const FrameData& d, unsigned tex3d) {
                 y = end;
             }
         }
-        glBindFramebuffer(GL_FRAMEBUFFER, bg_fbo_[bg]);
+        const bool fine = bg == 0 && scale_ > 1;
+        glBindFramebuffer(GL_FRAMEBUFFER, fine ? fine_fbo_ : bg_fbo_[bg]);
+        glViewport(0, 0, fine ? width_ * scale_ : width_, fine ? 384 * scale_ : 384);
         glClear(GL_COLOR_BUFFER_BIT);
         if (verts_.empty()) continue;
         glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), &verts_[0].x);
@@ -493,7 +523,10 @@ void FastComposer::merge(const FrameData& d, unsigned fbo) {
                 auto v = [&](int x, int line) {
                     x = x <= 0 ? 0 : x >= (e == 0 && d.wide ? 255 : 256) ? width_ : x + extra_;
                     const float u = x / float(width_), t = float(e * 192 + line) / 384.0f;
-                    verts_.push_back({u * 2.0f - 1.0f, t * 2.0f - 1.0f, u, t});
+                    // (where it goes: engine A's lines finer, B's under them)
+                    const float px = e == 0 ? u : u / float(scale_);
+                    const float py = float(e == 0 ? line * scale_ : 192 * scale_ + line) / float(out_height());
+                    verts_.push_back({px * 2.0f - 1.0f, py * 2.0f - 1.0f, u, t});
                 };
                 v(s.x0, start), v(s.x1, start), v(s.x0, y), v(s.x1, start), v(s.x1, y), v(s.x0, y);
                 pieces.back().count += 6;
@@ -504,6 +537,7 @@ void FastComposer::merge(const FrameData& d, unsigned fbo) {
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, out_width(), out_height());
     glUseProgram(merge_);
     glActiveTexture(GL_TEXTURE4);
     glBindTexture(GL_TEXTURE_2D, obj_);
@@ -514,7 +548,8 @@ void FastComposer::merge(const FrameData& d, unsigned fbo) {
         for (int i = 0; i < 4; i++) {
             if (bound && bound->layer[i] == p.s.layer[i]) continue;
             glActiveTexture(GL_TEXTURE0 + i);
-            glBindTexture(GL_TEXTURE_2D, bg_[int(p.s.layer[i])]);
+            const int bg = int(p.s.layer[i]);
+            glBindTexture(GL_TEXTURE_2D, bg == 0 && scale_ > 1 ? fine_ : bg_[bg]);
         }
         bound = &p.s;
         glUniform4fv(u_on_, 1, p.s.on);
@@ -543,8 +578,9 @@ void FastComposer::copy(const Strip* strips, int count, unsigned fbo, int width,
     for (int i = 0; i < count; i++) {
         const Strip& s = strips[i];
         const float t = 2.0f * s.y0 / height - 1.0f, b = 2.0f * s.y1 / height - 1.0f;
-        const Vertex q[6] = {{-1, t, s.u0, s.v0}, {1, t, s.u1, s.v0}, {-1, b, s.u0, s.v1},
-                             {1, t, s.u1, s.v0},  {1, b, s.u1, s.v1}, {-1, b, s.u0, s.v1}};
+        const float r = s.x1 ? 2.0f * s.x1 / width - 1.0f : 1.0f;
+        const Vertex q[6] = {{-1, t, s.u0, s.v0}, {r, t, s.u1, s.v0}, {-1, b, s.u0, s.v1},
+                             {r, t, s.u1, s.v0},  {r, b, s.u1, s.v1}, {-1, b, s.u0, s.v1}};
         verts_.insert(verts_.end(), q, q + 6);
     }
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), &verts_[0].x);
@@ -561,7 +597,6 @@ void FastComposer::compose(const FrameData& d, unsigned tex3d, unsigned fbo) {
     glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
     glClearColor(0, 0, 0, 0);
-    glViewport(0, 0, width_, 384);
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     const auto t0 = std::chrono::steady_clock::now();

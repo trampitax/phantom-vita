@@ -783,6 +783,13 @@ asked for; the programs are the same, the final one told the size by a uniform).
 pixel of the finer picture, half the DS's: kept as thick as the DS's it covered Link's ears and boots. Textures stay the DS's, nearest. Nothing asks
 for it yet; at 1 the picture is the same byte for byte.
 
+**A finer picture, 3: the 2D over it.** `gpu2d::Composer::set_scale(2)`, to go with the renderer's. Only engine A's half of the composition is
+finer: 672 x 384 of it, with engine B's 192 lines at the DS's size below (`Composer::area` says where each is), as B has no 3D of its own and
+is the small map most of the time. BG 0, the 3D's layer, gets a picture twice as fine; the others and the sprites stay as they are, read with
+nearest texels, so their pixels are 2 x 2 squares. The merge's shader is the same. What the first way has to compose comes out at the DS's size, with
+the 3D cut down to it. On display, a picture finer than its place gets plain bilinear. Looked at on the PC: the village, the shop, a message, the pause,
+the map, the circle between places, the title; at 1 the same byte for byte. Nothing asks for it yet.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

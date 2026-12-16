@@ -31,7 +31,7 @@ void shot(const gpu2d::FrameData& d, const gpu3d::Frame& f, const std::string& p
     std::vector<uint32_t> px;
     composer.read(px);
     constexpr int kW = 960, kH = 544;
-    const int margin = composer.margin(), pitch = 256 + 2 * margin;
+    const int margin = composer.margin(), pitch = composer.width();
     const play::Layout& l = play::kLayout[ui::look_layout];
     std::vector<unsigned char> out(size_t(kW) * kH * 3);
     for (int screen = 1; screen >= 0; screen--) {
@@ -40,10 +40,11 @@ void shot(const gpu2d::FrameData& d, const gpu3d::Frame& f, const std::string& p
         const play::Rect r = screen ? l.bottom : l.top;
         const play::Settings& s = ui::look_menu.now;
         const float opacity = screen || !l.over ? 1.0f : s.map ? float(s.map_opacity) / 100 : 0;
-        const int from = whole ? 0 : margin, across = whole ? pitch : 256;
+        const gpu2d::Composer::Area a = composer.area(e);
+        const int from = whole ? 0 : margin * a.scale, across = whole ? a.w : 256 * a.scale;
         for (int y = 0; y < r.h; y++)
             for (int x = 0; x < r.w; x++) {
-                const uint32_t c = px[size_t(e * 192 + y * 192 / r.h) * pitch + from + x * across / r.w];
+                const uint32_t c = px[size_t(a.y + y * a.h / r.h) * pitch + from + x * across / r.w];
                 unsigned char* to = &out[(size_t(r.y + y) * kW + r.x + x) * 3];
                 for (int k = 0; k < 3; k++)
                     to[k] = static_cast<unsigned char>(to[k] * (1 - opacity) + ((c >> (16 - 8 * k)) & 0xFF) * opacity);

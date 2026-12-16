@@ -26,7 +26,14 @@ public:
 
     int width() const { return width_; }
 
-    // Into fbo (width() x 384, as Composer's picture). tex3d: the 3D layer with d.gpu3d (else d.out3d is uploaded).
+    // Engine A's part of the picture, 192 lines at the top, made that many times finer (1 or 2), for a 3D picture that is; the 2D's pixels
+    // are then squares of them. Engine B's stays as it is, below it: the DS's other screen, seen small or with no 3D of its own.
+    // False, and as it was, if there is no room.
+    bool set_scale(int scale, std::string& notes);
+    int out_width() const { return width_ * scale_; }
+    int out_height() const { return 192 * scale_ + 192; }
+
+    // Into fbo (out_width() x out_height(), as Composer's picture). tex3d: the 3D layer with d.gpu3d (else d.out3d is uploaded).
     void compose(const FrameData& d, unsigned tex3d, unsigned fbo);
 
     // Pictures' lines (v0-v1 of each one's height) as they are into rows y0-y1 of the framebuffer, `height` rows high: together
@@ -36,6 +43,7 @@ public:
         float v0, v1;
         int y0, y1;
         float u0 = 0, u1 = 1;
+        int x1 = 0;  // up to that column (0: all of them)
     };
     void copy(const Strip* strips, int count, unsigned fbo, int width, int height);
 
@@ -61,7 +69,8 @@ private:
     void backgrounds(const FrameData& d, unsigned tex3d);
     void merge(const FrameData& d, unsigned fbo);
 
-    int extra_ = 0, width_ = 256;
+    int extra_ = 0, width_ = 256, scale_ = 1;
+    unsigned fine_ = 0, fine_fbo_ = 0;  // BG 0's picture, whichever engine's, where it is finer: the 3D is BG 0
     unsigned copy_ = 0, clip_ = 0, merge_ = 0;
     int u_on_ = -1, u_ord_ = -1, u_t1_ = -1, u_t2_ = -1, u_is3d_ = -1, u_obj_ = -1, u_back_ = -1, u_backt_ = -1,
         u_fx_ = -1, u_ev_ = -1, u_master_ = -1;

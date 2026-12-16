@@ -46,9 +46,23 @@ public:
     // be done with the last composition (glFinish). Leaves the default framebuffer bound. tex3d: with d.gpu3d, the
     // 3D layer (gpu3d::Renderer::texture()), else d.out3d.
     void compose(const FrameData& d, unsigned tex3d = 0);
-    unsigned texture() const { return shown_both_ ? both_ : slow_ || !extra_ ? color_ : spread_; }
-    int margin() const { return slow_ ? 0 : extra_; }  // of the last: so many pixels on each side of the DS's 256
-    // The desktop: the composed pixels, as melonDS's (0xAARRGGBB), 256 + 2 * margin() per line, 384 lines.
+    unsigned texture() const { return shown_both_ ? both_[last_ - 1].texture : plain() ? color_ : out_[last_ - 1].texture; }
+    // Of the last: so many pixels, the DS's, on each side of the DS's 256.
+    int margin() const { return slow_ ? 0 : extra_; }
+    // How many times finer than the DS's engine A's picture is from the next one on, where the fast way makes it (FastComposer::set_scale):
+    // to go with a 3D picture as fine.
+    bool set_scale(int scale);
+    // Of the last: the texture's size, and where in it an engine's picture is (with its margins), `scale` of its pixels to one of the DS's.
+    int width() const { return (256 + 2 * margin()) * last_; }
+    int height() const { return 192 * last_ + 192; }
+    struct Area {
+        int y, w, h, scale;  // (x: 0)
+    };
+    Area area(int engine) const {
+        const int w = 256 + 2 * margin();
+        return engine == 0 ? Area{0, w * last_, 192 * last_, last_} : Area{192 * last_, w, 192, 1};
+    }
+    // The desktop: the composed pixels, as melonDS's (0xAARRGGBB), width() per line, height() lines.
     void read(std::vector<uint32_t>& out);
     // Every picture of the last composition, as glReadPixels gives it (RGBA bytes, 256x384 each), one after another
     // in kTargetNames' order: to set a frame composed on the Vita beside the desktop's (tools/gpu2d_replay).
@@ -74,13 +88,18 @@ private:
 
     int extra_ = 0;
     bool slow_ = false;  // the last one composed the first way
-    unsigned spread_ = 0, spread_fbo_ = 0;  // the fast way's picture, with the margins
+    int scale_ = 1, last_ = 1;  // the next one's, the last one's
+    struct Picture {
+        unsigned texture = 0, fbo = 0;
+    };
+    Picture out_[2];  // the fast way's, by scale, with the margins (at the DS's size without margins: color_)
+    bool plain() const { return slow_ || (!extra_ && last_ == 1); }
     unsigned middle_ = 0, middle_fbo_ = 0;  // the 3D without them, for the first way
 
     // FrameData::captured: engine A's last picture on each screen (by FrameLines::screen_swap), and which frame it was
     unsigned kept_[2] = {}, kept_fbo_[2] = {};
     uint64_t kept_frame_[2] = {};
-    unsigned both_ = 0, both_fbo_ = 0;  // the composition with B's lines from those
+    Picture both_[2];                   // the composition with B's lines from those, by scale
     bool shown_both_ = false;           // and whether the last one is that
 
     FastComposer fast_;
