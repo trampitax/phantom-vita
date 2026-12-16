@@ -34,6 +34,21 @@ Sink g_sink;               // Mode::Gpu: where each frame's data goes
 ObjLine g_obj[2][192];     // each line's sprite records, as last drawn (a frame's line 0 comes before it starts)
 bool g_data_ready = false; // g_data[g_data_back] holds the frame being finished
 
+// FrameData::captured, shows_capture: looked at as each frame's lines end.
+struct Capture {
+    uint32_t now = 0, shown = 0;
+    int bank = -1;  // where the last frame's went
+    void look(const melonDS::GPU& gpu) {
+        // (bank C as engine B's BGs, or D as its sprites: BG 3 and the sprites, and no other layer)
+        shown = bank >= 2 && (gpu.VRAMCNT[bank] & 0x87) == 0x84 && !(gpu.GPU2D_B.DispCnt & 0x0700) &&
+                (gpu.GPU2D_B.DispCnt & 0x1800);
+        // (256x192, and source A alone, engine A's layers with the 3D)
+        const uint32_t cnt = gpu.CaptureCnt;
+        now = gpu.CaptureEnable && ((cnt >> 20) & 3) == 3 && ((cnt >> 29) & 3) == 0 && !(cnt & (1u << 24));
+        bank = now ? int((cnt >> 16) & 3) : -1;
+    }
+} g_capture;
+
 // What changes at most once a frame, as melonDS's OpenGL renderer takes it: the VRAM banks mapped to each region,
 // flattened (MakeVRAMFlat_*Coherent rebuilds what changed since the last call), then copied. Taken when VBlank starts:
 // what the frame's lines were drawn with (a game changes them during VBlank, for the next frame).
@@ -305,6 +320,7 @@ public:
     // The start of VBlank (VCOUNT 192): the frame's lines are drawn; Mode::Frames and Mode::Gpu take what they were
     // drawn with.
     void VBlank() override {
+        g_capture.look(GPU);
         g_data_ready = false;
         const bool whole = g_frames[g_back].recorded >= 192;
         if (g_mode == Mode::Frames && whole) {
@@ -360,6 +376,8 @@ private:
         const auto t0 = std::chrono::steady_clock::now();
         take(GPU, d);
         d.gpu3d = gpu_3d() ? 1 : 0;
+        d.captured = g_capture.now;
+        d.shows_capture = g_capture.shown;
         d.render3d_xpos = GPU.GPU3D.GetRenderXPos();
         d.render3d_abort = GPU.GPU3D.AbortFrame ? 1 : 0;
         if (gpu_3d()) take_3d(d);

@@ -26,6 +26,15 @@ public:
     // Into fbo (256x384, as Composer's picture). tex3d: the 3D layer with d.gpu3d (else d.out3d is uploaded).
     void compose(const FrameData& d, unsigned tex3d, unsigned fbo);
 
+    // Pictures' lines (v0-v1 of each one's height) as they are into rows y0-y1 of the framebuffer, `height` rows high: together
+    // all of it (what a pass leaves undrawn is not counted on to stay: the Vita's GPU draws in tiles).
+    struct Strip {
+        unsigned texture;
+        float v0, v1;
+        int y0, y1;
+    };
+    void copy(const Strip* strips, int count, unsigned fbo, int height);
+
     struct Stats {
         uint64_t frames = 0, bgs_drawn = 0, sprites_drawn = 0, rectangles = 0, draws = 0;
         uint64_t layers_us = 0;  // the CPU drawing BGs and sprites (and their uploads)

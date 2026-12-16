@@ -44,7 +44,7 @@ public:
     // be done with the last composition (glFinish). Leaves the default framebuffer bound. tex3d: with d.gpu3d, the
     // 3D layer (gpu3d::Renderer::texture()), else d.out3d.
     void compose(const FrameData& d, unsigned tex3d = 0);
-    unsigned texture() const { return color_; }
+    unsigned texture() const { return shown_both_ ? both_ : color_; }
     // The desktop: the composed pixels, as melonDS's (0xAARRGGBB), 256 per line, 384 lines.
     void read(std::vector<uint32_t>& out);
     // Every picture of the last composition, as glReadPixels gives it (RGBA bytes, 256x384 each), one after another
@@ -67,6 +67,13 @@ public:
 
 private:
     void upload(const FrameData& d);
+    void captures(const FrameData& d);
+
+    // FrameData::captured: engine A's last picture on each screen (by FrameLines::screen_swap), and which frame it was
+    unsigned kept_[2] = {}, kept_fbo_[2] = {};
+    uint64_t kept_frame_[2] = {};
+    unsigned both_ = 0, both_fbo_ = 0;  // the composition with B's lines from those
+    bool shown_both_ = false;           // and whether the last one is that
 
     FastComposer fast_;
     uint64_t slow_frames_ = 0;

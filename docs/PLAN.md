@@ -794,6 +794,16 @@ the value. Reproduced on the PC with `MALLOC_PERTURB_=165`, narrowed to that one
 console's memory is cleared before it is made (`src/arm9/memory.cpp`). Worth repeating with new code: the start and the walk under
 `MALLOC_PERTURB_` of 1, 90, 165 and 254 give the same traces as without.
 
+**The intro flickered black (play-06).** The DS draws 3D for one screen a frame. To have it on both, the intro gives engine A
+(the 3D) the other screen every frame and captures its picture into VRAM bank C or D; the next frame engine B shows that bank on the
+screen A has left, as a bitmap BG or as bitmap sprites. melonDS's software renderer makes that capture, and with the 2D and 3D on the GPU it
+draws nothing: the banks stayed black, so each screen was black every other frame. Now the composer keeps A's last picture for each
+screen and shows it in place of B's lines when B shows the bank just captured (`FrameData::captured`, `shows_capture`;
+`Composer::captures`). Frames the display skips do no harm: the kept picture is then a little older. On the PC, with the banks
+blanked as on the Vita: 88% of B's screen black without it, none with it, also skipping two frames of five; over 4500 frames from the
+start into the game engine A is exact and B differs only while captured, by the capture's 5 bits a channel. Not done: captures of other sizes
+or blended ones, and captures shown any other way. In a fade B's screen has A's brightness of the frame before. Not yet run on the Vita.
+
 ## Upstream policy
 
 `upstream/phantom-tracks` stays an unmodified submodule. Changes the Vita needs before upstream accepts them (or that

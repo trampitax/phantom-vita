@@ -33,6 +33,11 @@ struct FrameData {
     uint32_t render3d_xpos;
     uint32_t render3d_abort;
     uint32_t version[kRegions];  // of each region: the same number, the same contents (what was made from them holds)
+    // The 3D on both screens (the intro): the game has engine A, with the 3D, change screens every frame, and capture what it
+    // shows into VRAM, which engine B shows on the other screen a frame later. The GPU's pictures never get to that VRAM: the
+    // Composer keeps A's for B.
+    uint32_t captured;           // A's picture is captured, whole
+    uint32_t shows_capture;      // and B shows nothing but the one captured in the frame before
     uint64_t frame;              // which frame (Stats::frames when it ended)
 };
 

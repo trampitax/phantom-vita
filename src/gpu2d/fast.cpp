@@ -512,6 +512,28 @@ void FastComposer::merge(const FrameData& d, unsigned fbo) {
     glActiveTexture(GL_TEXTURE0);
 }
 
+void FastComposer::copy(const Strip* strips, int count, unsigned fbo, int height) {
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, 256, height);
+    glUseProgram(copy_);
+    glActiveTexture(GL_TEXTURE0);
+    verts_.clear();
+    for (int i = 0; i < count; i++) {
+        const Strip& s = strips[i];
+        const float t = 2.0f * s.y0 / height - 1.0f, b = 2.0f * s.y1 / height - 1.0f;
+        const Vertex q[6] = {{-1, t, 0, s.v0}, {1, t, 1, s.v0}, {-1, b, 0, s.v1},
+                             {1, t, 1, s.v0},  {1, b, 1, s.v1}, {-1, b, 0, s.v1}};
+        verts_.insert(verts_.end(), q, q + 6);
+    }
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), &verts_[0].x);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), &verts_[0].u);
+    for (int i = 0; i < count; i++) {
+        glBindTexture(GL_TEXTURE_2D, strips[i].texture);
+        glDrawArrays(GL_TRIANGLES, i * 6, 6);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
 void FastComposer::compose(const FrameData& d, unsigned tex3d, unsigned fbo) {
     stats_.frames++;
     glDisable(GL_BLEND);
