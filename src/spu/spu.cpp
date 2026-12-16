@@ -107,6 +107,14 @@ struct Copied {
 } copied[16];
 bool g_from_copy = false;
 
+// What the capture units write in a mix made by the thread: kept, and written to memory by the emulation when it takes the mix
+// (finish). Until then only the mix itself can look for it.
+constexpr int kMostWritten = 256;
+struct {
+    int count;
+    u32 at[kMostWritten], word[kMostWritten];
+} written;
+
 void refill_from_copy(SPUChannel& c) {
     Copied& k = copied[c.Num];
     Burst b;
@@ -118,11 +126,20 @@ void refill_from_copy(SPUChannel& c) {
     }
     const u32* from = &k.words[4 * k.used++];
     for (u32 i = 0; i < b.bytes; i += 4) {
-        c.FIFO[c.FIFOWritePos] = *from++;
+        u32 word = *from++;
+        for (int w = 0; w < written.count; w++)  // (the same mix wrote it after the copy was made)
+            if (written.at[w] == c.SrcAddr + b.offset + i) word = written.word[w];
+        c.FIFO[c.FIFOWritePos] = word;
         c.FIFOWritePos = (c.FIFOWritePos + 1) & 7;
     }
     c.FIFOReadOffset = b.offset + b.bytes;
     c.FIFOLevel += b.bytes;
+}
+
+// How many times a timer overflows in `cycles`, at most.
+u32 overflows(u32 timer, u32 reload, u32 cycles) {
+    const u32 end = std::max(timer, reload) + cycles;
+    return end >> 16 ? (end - 0x10000) / (0x10000 - reload) + 1 : 0;
 }
 
 // Copies what `c` may read in a mix of `cycles` in all. False if that is too much, or hard to tell.
@@ -132,7 +149,7 @@ bool copy_ahead(SPUChannel& c, u32 cycles) {
     const u32 type = (c.Cnt >> 29) & 3;
     if (!(c.Cnt >> 31) || type == 3 || c.Length + c.LoopPos < 16) return true;
     if (c.Length < 16) return false;
-    const u32 steps = (std::max<u32>(c.Timer, c.TimerReload) + cycles) / (0x10000 - c.TimerReload) + 1;
+    const u32 steps = overflows(c.Timer, c.TimerReload, cycles);
     if (steps > 1024) return false;
     // (ADPCM: the header, and one byte more at each loop)
     const u32 bytes = type == 0 ? steps : type == 1 ? 2 * steps : steps / 2 + steps / 32 + 6;
@@ -329,6 +346,55 @@ int until_write(const melonDS::SPUCaptureUnit& u, int n, u32 cycles) {
     return n;
 }
 
+// SPUCaptureUnit::FIFO_FlushData and Run.
+void flush(melonDS::SPUCaptureUnit& u) {
+    for (int i = 0; i < 4; i++) {
+        const u32 at = u.DstAddr + u.FIFOWriteOffset;
+        if (g_from_copy) written.at[written.count] = at, written.word[written.count++] = u.FIFO[u.FIFOReadPos];
+        else u.NDS.ARM7Write32(at, u.FIFO[u.FIFOReadPos]);
+        u.FIFOReadPos = (u.FIFOReadPos + 1) & 3;
+        u.FIFOLevel -= 4;
+        u.FIFOWriteOffset += 4;
+        if (u.FIFOWriteOffset >= u.Length) {
+            u.FIFOWriteOffset = 0;
+            break;
+        }
+    }
+}
+INLINE void capture(melonDS::SPUCaptureUnit& u, u32 cycles, s32 sample) {
+    u.Timer += cycles;
+    while (u.Timer >> 16) {
+        u.Timer = u.TimerReload + (u.Timer - 0x10000);
+        u8* const to = reinterpret_cast<u8*>(u.FIFO) + u.FIFOWritePos;
+        const u32 size = u.Cnt & 8 ? 1 : 2;
+        if (size == 1) {
+            *to = u8(sample >> 8);
+        } else {
+            const s16 v = s16(sample);
+            std::memcpy(to, &v, 2);
+        }
+        u.FIFOWritePos = (u.FIFOWritePos + size) & 0xF;
+        u.FIFOLevel += size;
+        if (u.FIFOLevel >= 16) flush(u);
+        u.Pos += size;
+        if (u32(u.Pos) >= u.Length) {
+            if (u.FIFOLevel >= 4) flush(u);
+            if (u.Cnt & 4) {
+                u.Cnt &= 0x7F;
+                return;
+            }
+            u.Pos = 0;
+        }
+    }
+}
+// Whether what a unit may write in a mix of `cycles` in all has room.
+bool room_for(const melonDS::SPUCaptureUnit& u, u32 cycles) {
+    if (!(u.Cnt & 0x80)) return true;
+    if (u.Length < 16) return false;
+    const u32 steps = overflows(u.Timer, u.TimerReload, cycles);
+    return 2 * steps / 4 + 8 <= u32(kMostWritten) / 2;
+}
+
 INLINE s32 scaled(s32 v, s32 by, int shift) { return s32((s64(v) * by) >> shift); }
 INLINE s32 clamp16(s32 v) { return v < -0x8000 ? -0x8000 : v > 0x7FFF ? 0x7FFF : v; }
 
@@ -377,7 +443,7 @@ void mix_block(SPU& s, int n, u32 cycles) {
         }
         for (int u = 0; u < 2; u++) {
             const s32* from = u ? right : left;
-            for (int i = 0; i < n && (s.Capture[u].Cnt & 0x80); i++) s.Capture[u].Run(cycles, clamp16(from[i] >> 8));
+            for (int i = 0; i < n && (s.Capture[u].Cnt & 0x80); i++) capture(s.Capture[u], cycles, clamp16(from[i] >> 8));
         }
         if (alone) {
             const s32 pan1 = s.Channels[1].Pan, pan3 = s.Channels[3].Pan;
@@ -461,10 +527,12 @@ void start_thread() {
 
 // Gives the mix to the thread. False if it has to be done here.
 bool give(SPU& s, int batch, u32 cycles) {
-    if ((s.Capture[0].Cnt | s.Capture[1].Cnt) & 0x80) return false;
-    if (s.Cnt & (1 << 15))
+    if (s.Cnt & (1 << 15)) {
+        for (const auto& u : s.Capture)
+            if (!room_for(u, cycles * u32(batch))) return false;
         for (SPUChannel& c : s.Channels)
             if (!copy_ahead(c, cycles * u32(batch))) return false;
+    }
     g_job = {&s, batch, cycles};
     g_state.store(kGiven);
     g_signal->post();
@@ -497,13 +565,18 @@ void mix(void* that, u32 cycles) {
 }  // namespace
 
 void finish() {
-    if (g_state.load(std::memory_order_acquire) == kIdle) return;
-    if (begin_job()) {
-        counts.taken_back++;
-        return;
+    if (g_state.load(std::memory_order_acquire) != kIdle) {
+        if (begin_job()) {
+            counts.taken_back++;
+        } else {
+            counts.waits++;
+            while (g_state.load(std::memory_order_acquire) != kIdle) gx::spin();
+        }
     }
-    counts.waits++;
-    while (g_state.load(std::memory_order_acquire) != kIdle) gx::spin();
+    if (const int count = written.count) {
+        written.count = 0;
+        for (int i = 0; i < count; i++) g_job.spu->NDS.ARM7Write32(written.at[i], written.word[i]);
+    }
 }
 
 void install(melonDS::NDS& n, bool ours, bool threaded, void (*after)(SPU&)) {
