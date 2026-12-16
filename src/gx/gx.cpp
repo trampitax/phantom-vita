@@ -1576,6 +1576,74 @@ void write(melonDS::NDS& n, u32 addr, u32 val) {
     }
 }
 
+// As the loop in run_dma below goes on, while the words are packed commands for an engine that takes them all at once: what
+// both look at kept at hand, and the FIFO's IRQ, the same after every word, raised once. Up to the transfer's last word
+// but one, the time given, or a command that may hold the queue.
+static void packed_dma(melonDS::DMA& d) {
+    melonDS::NDS& n = d.NDS;
+    GPU3D& g = n.GPU.GPU3D;
+    const u32 at = d.CurSrcAddr & n.MainRAMMask & ~3u, most = d.IterCount - 1;
+    if (!g.GeometryEnabled || !shade.valid || g.FlushRequest || !g.CmdPIPE.IsEmpty() || !g.CmdFIFO.IsEmpty() ||
+        at + 4 * most > n.MainRAMMask + 1)
+        return;
+    const u8* from = n.MainRAM + at;
+    const u64 target = n.ARM9Target;
+    const int shift = n.ARM9ClockShift;
+    u64 time = n.ARM9Timestamp;
+    u32 commands = g.NumCommands, command = g.CurCommand, count = g.ParamCount, total = g.TotalParams;
+    u32 done = 0;
+    bool leave = false;
+    const auto give = [&](u32 v) {
+        const u32 cmd = command & 0xFF;
+        if (!cmd && !(commands == 4 && command == 0)) return;
+        if (leave || cmd >= 0x50) {
+            leave = true;
+            n.ARM9Timestamp = time;
+            write_instant(g, cmd, v);
+            return;
+        }
+        Entry e;
+        e._contents = u64(cmd) << 32 | v;
+        feed(g, e);
+    };
+    while (done < most && !leave) {
+        u32 cycles = d.MRAMBurstTable[d.MRAMBurstCount];
+        if (cycles) d.MRAMBurstCount++;
+        else cycles = d.UnitTimings9_32(false);
+        time += u64(cycles) << shift;
+        u32 v;
+        std::memcpy(&v, from + 4 * done++, 4);
+        if (commands == 0) {
+            commands = 4;
+            command = v;
+            count = 0;
+            total = kParams[v & 0xFF];
+        } else {
+            count++;
+        }
+        while (count || !total) {  // (else a word of commands whose first waits for its parameter)
+            give(v);
+            if (count >= total) {
+                command >>= 8;
+                if (--commands == 0) break;
+                count = 0;
+                total = kParams[command & 0xFF];
+            }
+            if (count < total) break;
+        }
+        if (time >= target) break;
+    }
+    n.ARM9Timestamp = time;
+    g.NumCommands = commands;
+    g.CurCommand = command;
+    g.ParamCount = count;
+    g.TotalParams = total;
+    d.CurSrcAddr += 4 * done;
+    d.IterCount -= done;
+    d.RemCount -= done;
+    if (g.GXStat >> 30 && !leave) g.CheckFIFOIRQ();
+}
+
 bool run_dma(melonDS::DMA& d) {
     melonDS::NDS& n = d.NDS;
     if (!d.Running || d.CPU != 0 || !(d.Cnt & (1 << 26)) || d.IterCount < 3 || d.DstAddrInc != 0 || d.SrcAddrInc <= 0 ||
@@ -1585,7 +1653,12 @@ bool run_dma(melonDS::DMA& d) {
     d.Executing = true;
     bool first = d.Running == 2;
     d.Running = 1;
+    const bool packed = g_instant && (d.CurDstAddr & ~0x3Fu) == 0x04000400;
     while (d.IterCount > 1 && !d.Stall) {
+        if (packed && !first) {
+            packed_dma(d);
+            if (d.IterCount <= 1 || d.Stall || n.ARM9Timestamp >= n.ARM9Target) break;
+        }
         // (the bursts' times, which UnitTimings9_32 lays out in a table at the start of each)
         u32 cycles = first ? 0 : d.MRAMBurstTable[d.MRAMBurstCount];
         if (cycles) d.MRAMBurstCount++;
