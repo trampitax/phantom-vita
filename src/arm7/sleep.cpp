@@ -41,6 +41,9 @@ void set_sleep(bool on) { g_on = on; }
 
 void after_system(melonDS::NDS& n) {
     if (!g_on) return;
+    // Left by the DS's sleep (the lid) for melonDS's own RunFrame to clear, which this runtime does not use: with it set,
+    // nothing below would run again until the game is started anew.
+    if (!(n.CPUStop & melonDS::CPUStop_Sleep)) n.CPUStop &= ~uint32_t(melonDS::CPUStop_Wakeup);
     int32_t& cap = melonDS::FfccMaxIterationCycles;
     if (cap != g_set) g_normal = cap;
     int32_t to = g_normal;

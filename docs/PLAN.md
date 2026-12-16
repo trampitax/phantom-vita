@@ -670,7 +670,17 @@ of the measurements. It is for finding what runs slowly in the whole game, not o
   `pace`.
 
 Checked on the PC (`--set play=1`, `bench/play.txt`): Link walks by the stick, the speed holds at 1.000, and a save made from nothing is
-written and read back. Not yet run on the Vita.
+written and read back.
+
+**The first session on the Vita** (`play-03`, 2026-12-16; 149 s, Mercay Island): 48 refreshes a second on average on the island (median
+47.7; the slowest tenth of the seconds under 44.2), no crash. The first seconds there ran at 16.8 ms a refresh, as in the bench, and from
+the 43rd on at 19 to 22 with no more polygons. On the PC the same happens after closing the DS's lid (the right stick down), +12 % for
+good: the DS's sleep leaves `CPUStop_Wakeup` set, which only melonDS's `RunFrame` clears, and `arm7_sleep` does nothing while any stop
+is set. `src/arm7/sleep.cpp` now clears it. That the lid was closed in that session is deduced, not logged; the log now has a `#` line
+for each use of the right stick. Besides that, a refresh costs 1.3 ms more for every 100 polygons sent (51.8 a second at 650-700,
+45.0 above 850), and entering a place stops the game for up to 1.5 s.
+
+The screen's text is now the refreshes a second, as FPS (60: full speed).
 
 ## Faults seen on the Vita, and what ended them
 

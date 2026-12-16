@@ -85,6 +85,11 @@ void PlayHost::input() {
             ui::play_layout(layout_);
         }
         if (way == 4) mark();
+        if (way == 1 || way == 2 || way == 3) {
+            char buf[80];
+            std::snprintf(buf, sizeof buf, "# %s at %.1f s\n", way == 1 ? "blow" : way == 2 ? "layout" : "lid", (last_ - start_) / 1000);
+            keeper_.log(buf);
+        }
         right_ = way;
     }
     ntr::set_mic_blow(way == 1);
@@ -132,7 +137,7 @@ void PlayHost::second(double now) {
                   emu, double(emu_max_), double(three_max_), waited_, lost,
                   (unsigned long long)((polygons - polygons_) / unsigned(in_second_)), at_pos(0), at_pos(4), at_pos(8));
     keeper_.log(buf);
-    std::snprintf(buf, sizeof buf, "%3.0f%%  %.1f ms", speed * 100, emu);
+    std::snprintf(buf, sizeof buf, "%.0f FPS", speed * kFull);  // (60: full speed)
     ui::play_text(0, buf);
     if (seconds_ % 4 == 3) ui::play_text(3, "");
     seconds_++, slow_seconds_ += slow;
