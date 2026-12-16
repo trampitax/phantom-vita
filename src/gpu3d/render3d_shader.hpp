@@ -109,17 +109,18 @@ float edge_to(vec4 n, float id, float z) {
 }
 #endif
 
-// uv: the pixel; lr, ud: its neighbours (left and right; the line before and after); pix: its place, in pixels
-vec4 final_pixel(vec2 uv, vec4 lr, vec4 ud, vec2 pix) {
+// uv: the pixel; lr, ud: its neighbours (left and right; the line before and after); pix: how far it is, in pixels, from
+// the picture's left, top, right and bottom
+vec4 final_pixel(vec2 uv, vec4 lr, vec4 ud, vec4 pix) {
     vec4 p = TEX2D(u_color, uv);
     vec3 c = floor(p.xyz * 255.0 + 0.5);
     float a = floor(p.w * 31.0 + 0.5);
 #if EDGES
     vec4 me = id_at(uv);
     vec4 n0 = MIX(id_at(lr.xy), u_clear, step(pix.x, 1.0));
-    vec4 n1 = MIX(id_at(lr.zw), u_clear, step(WIDTH - 1.0, pix.x));
+    vec4 n1 = MIX(id_at(lr.zw), u_clear, step(pix.z, 1.0));
     vec4 n2 = MIX(id_at(ud.xy), u_clear, step(pix.y, 1.0));
-    vec4 n3 = MIX(id_at(ud.zw), u_clear, step(191.0, pix.y));
+    vec4 n3 = MIX(id_at(ud.zw), u_clear, step(pix.w, 1.0));
     float id = max(me.x - 64.0, 0.0);
     float z = depth_of(me);
     float e0 = edge_to(n0, id, z), e1 = edge_to(n1, id, z), e2 = edge_to(n2, id, z), e3 = edge_to(n3, id, z);
@@ -235,49 +236,50 @@ void main(float2 v_st : TEXCOORD0, float2 v_id : TEXCOORD1, float4 wpos : WPOS, 
 }
 )";
 
-// The final pass: one triangle over the picture. (FLIP_Y: the targets' rows stored the other way up. WIDTH: the
-// picture's.)
+// The final pass: one triangle over the picture. (FLIP_Y: the targets' rows stored the other way up.)
+// u_size: the picture's size in pixels. (A uniform of the vertex shader alone: vitaGL knows one of each name.)
 inline constexpr const char* kGlslFinalVertex = R"(
 in vec2 a_pos;
 out vec2 v_uv;
 out vec4 v_lr;
 out vec4 v_ud;
-out vec2 v_pix;
+out vec4 v_pix;
+uniform vec2 u_size;
 void main() {
     gl_Position = vec4(a_pos, 0.0, 1.0);
     vec2 uv = a_pos * 0.5 + 0.5;
-    v_pix = uv * vec2(WIDTH, 192.0);
+    v_pix = vec4(uv * u_size, u_size - uv * u_size);
     v_uv = uv;
-    v_lr = vec4(uv.x - 1.0 / WIDTH, uv.y, uv.x + 1.0 / WIDTH, uv.y);
-    v_ud = vec4(uv.x, uv.y - 1.0 / 192.0, uv.x, uv.y + 1.0 / 192.0);
+    v_lr = vec4(uv.x - 1.0 / u_size.x, uv.y, uv.x + 1.0 / u_size.x, uv.y);
+    v_ud = vec4(uv.x, uv.y - 1.0 / u_size.y, uv.x, uv.y + 1.0 / u_size.y);
 }
 )";
 inline constexpr const char* kGlslFinalMain = R"(
 in vec2 v_uv;
 in vec4 v_lr;
 in vec4 v_ud;
-in vec2 v_pix;
+in vec4 v_pix;
 out vec4 o_color;
 void main() { o_color = final_pixel(v_uv, v_lr, v_ud, v_pix); }
 )";
 inline constexpr const char* kCgFinalVertex = R"(
 void main(float2 a_pos, float4 out gl_Position : POSITION, float2 out v_uv : TEXCOORD0, float4 out v_lr : TEXCOORD1,
-          float4 out v_ud : TEXCOORD2, float2 out v_pix : TEXCOORD3) {
+          float4 out v_ud : TEXCOORD2, float4 out v_pix : TEXCOORD3, uniform float2 u_size) {
     gl_Position = float4(a_pos, 0.0, 1.0);
     float2 uv = a_pos * 0.5 + 0.5;
-    v_pix = uv * float2(WIDTH, 192.0);
-    float down = 1.0 / 192.0;
+    v_pix = float4(uv * u_size, u_size - uv * u_size);
+    float down = 1.0 / u_size.y;
 #if FLIP_Y
     uv.y = 1.0 - uv.y;
     down = -down;
 #endif
     v_uv = uv;
-    v_lr = float4(uv.x - 1.0 / WIDTH, uv.y, uv.x + 1.0 / WIDTH, uv.y);
+    v_lr = float4(uv.x - 1.0 / u_size.x, uv.y, uv.x + 1.0 / u_size.x, uv.y);
     v_ud = float4(uv.x, uv.y - down, uv.x, uv.y + down);
 }
 )";
 inline constexpr const char* kCgFinalMain = R"(
-void main(float2 v_uv : TEXCOORD0, float4 v_lr : TEXCOORD1, float4 v_ud : TEXCOORD2, float2 v_pix : TEXCOORD3,
+void main(float2 v_uv : TEXCOORD0, float4 v_lr : TEXCOORD1, float4 v_ud : TEXCOORD2, float4 v_pix : TEXCOORD3,
           out float4 o_color : COLOR) {
     o_color = final_pixel(v_uv, v_lr, v_ud, v_pix);
 }

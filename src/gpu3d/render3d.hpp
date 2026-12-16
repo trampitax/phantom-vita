@@ -26,7 +26,12 @@ public:
     // Needs a current GL context; false with error() saying why. flip: as gpu2d::Composer::init's.
     // extra: the picture that many pixels wider on each side, as the frames' vertices then are (gx::set_wide_extra).
     bool init(bool flip = false, int extra = 0);
-    int width() const { return width_; }
+    // How many times finer than the DS's the pictures are, from the next one on: 1, as melonDS draws, or kMostScale, each vertex then where it
+    // really is, not at a whole pixel of the DS's (Vertex::part_x). False, and as it was, if there is no room for them (notes()).
+    static constexpr int kMostScale = 2;
+    bool set_scale(int scale);
+    int width() const { return width_ * scale_; }
+    int height() const { return 192 * scale_; }
     void set_source_dump(std::string prefix) { dump_prefix_ = std::move(prefix); }
     void shutdown();
     const std::string& error() const { return error_; }
@@ -34,7 +39,7 @@ public:
 
     // Draws a frame into texture(). Leaves the default framebuffer bound.
     void draw(const Frame& f);
-    unsigned texture() const { return final_; }
+    unsigned texture() const { return targets_[scale_ - 1].final; }
     // The picture, as melonDS's colour buffer holds it, line 0 first, width() a line.
     void read(std::vector<uint32_t>& out);
 
@@ -53,9 +58,6 @@ public:
     // pass it needs).
     enum : unsigned { kNoTextures = 1, kNoEdges = 2 };
     void set_options(unsigned options) { options_ = options; }
-    // Vertices where they really are, not at the DS's whole pixels (Vertex::part_x): for a picture finer than the DS's. Off, as
-    // melonDS draws. In the next picture drawn.
-    void set_fine(bool on) { fine_ = on; }
     // Whether a picture that has not changed is kept (the default) or drawn again all the same.
     void set_repeat(bool keep) { keep_ = keep; }
     // The next draw draws, whatever it is given.
@@ -88,25 +90,30 @@ private:
 
     std::string error_, dump_prefix_, notes_;
     bool flip_ = false;
-    int width_ = 256;
+    int width_ = 256;  // at the DS's size
+    int scale_ = 1;
     Program programs_[2][3][2];
     unsigned id_programs_[2] = {};     // [textured]
     unsigned final_programs_[2] = {};  // [edge marking]
-    unsigned fbo_ = 0, color_ = 0, depth_ = 0;
-    unsigned id_ = 0, id_fbo_ = 0, id_depth_ = 0;  // the opaque pixels' polygon IDs and depths (edge marking)
-    unsigned final_ = 0, final_fbo_ = 0;           // the picture after the final pass
+    struct Targets {
+        unsigned fbo = 0, color = 0, depth = 0;
+        unsigned id = 0, id_fbo = 0, id_depth = 0;  // the opaque pixels' polygon IDs and depths (edge marking)
+        unsigned final = 0, final_fbo = 0;          // the picture after the final pass
+    };
+    Targets targets_[kMostScale];  // by scale, made when first asked for
+    bool make(int scale);
+    void drop(int scale);
     std::unordered_map<uint64_t, Texture> textures_;  // by TexParam and TexPalette
     size_t texture_bytes_ = 0;
     uint64_t contents_ = 0;  // counts the texture VRAM's contents seen
     uint32_t tex_version_ = 0, pal_version_ = 0;
-    uint64_t drawn_ = 0;  // the frame in final_ (Frame::recorded)
+    uint64_t drawn_ = 0;  // the frame in texture() (Frame::recorded)
     unsigned drawn_options_ = 0;
     Decoded decoded_;
     std::vector<Vertex> verts_;
     Stats stats_;
     bool profile_ = false, keep_ = true;
     unsigned options_ = 0;
-    bool fine_ = false, drawn_fine_ = false;
 };
 
 }  // namespace gpu3d

@@ -778,6 +778,11 @@ within the DS's own pixel; it is recorded with the frame (`gpu3d::Vertex::part_x
 off, and the picture then the same byte for byte. Over 2 million vertices 342 lay outside the DS's pixel, none by more than two
 256ths, and the parts are spread evenly.
 
+**A finer picture, 2: the 3D at twice the size.** `gpu3d::Renderer::set_scale(2)`: 672 x 384 (its own set of pictures, about 5 MiB, made when first
+asked for; the programs are the same, the final one told the size by a uniform). The vertices are then the fine ones. The outline is one
+pixel of the finer picture, half the DS's: kept as thick as the DS's it covered Link's ears and boots. Textures stay the DS's, nearest. Nothing asks
+for it yet; at 1 the picture is the same byte for byte.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

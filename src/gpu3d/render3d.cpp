@@ -123,11 +123,11 @@ void nearest() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
-// An RGBA8 picture 192 high to draw into, and its framebuffer (bound when this returns).
-GLuint target(GLuint& tex, int width) {
+// An RGBA8 picture to draw into, and its framebuffer (bound when this returns).
+GLuint target(GLuint& tex, int width, int height) {
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, 192, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     nearest();
     GLuint fbo = 0;
     glGenFramebuffers(1, &fbo);
@@ -136,11 +136,11 @@ GLuint target(GLuint& tex, int width) {
     return fbo;
 }
 
-GLuint depth_buffer(GLenum format, GLenum attachment, int width) {
+GLuint depth_buffer(GLenum format, GLenum attachment, int width, int height) {
     GLuint rb = 0;
     glGenRenderbuffers(1, &rb);
     glBindRenderbuffer(GL_RENDERBUFFER, rb);
-    glRenderbufferStorage(GL_RENDERBUFFER, format, width, 192);
+    glRenderbufferStorage(GL_RENDERBUFFER, format, width, height);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, attachment, GL_RENDERBUFFER, rb);
     return rb;
 }
@@ -170,8 +170,7 @@ constexpr float kTexelIn = 0.5f;
 bool Renderer::init(bool flip, int extra) {
     flip_ = flip;
     width_ = 256 + 2 * extra;
-    const std::string flip_define = std::string(flip ? "#define FLIP_Y 1\n" : "#define FLIP_Y 0\n") + "#define WIDTH " +
-                                    std::to_string(width_) + ".0\n";
+    const std::string flip_define = flip ? "#define FLIP_Y 1\n" : "#define FLIP_Y 0\n";
     static const char* const modes[] = {"modulate", "decal", "toon"};
     for (int textured = 0; textured < 2; textured++) {
         for (int mode = 0; mode < 3; mode++) {
@@ -212,15 +211,22 @@ bool Renderer::init(bool flip, int extra) {
         while (glGetError() != GL_NO_ERROR) {}  // (what the refused programs left: not the set-up's)
     }
 
+    return make(1);
+}
+
+bool Renderer::make(int scale) {
+    Targets& t = targets_[scale - 1];
+    const int width = width_ * scale, height = 192 * scale;
+    while (glGetError() != GL_NO_ERROR) {}
     // the polygons' picture, with depth and stencil
-    fbo_ = target(color_, width_);
-    depth_ = depth_buffer(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL_ATTACHMENT, width_);
+    t.fbo = target(t.color, width, height);
+    t.depth = depth_buffer(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL_ATTACHMENT, width, height);
     bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     // the polygon IDs and depths (edge marking), with a depth buffer of their own
-    id_fbo_ = target(id_, width_);
-    id_depth_ = depth_buffer(GL_DEPTH_COMPONENT24, GL_DEPTH_ATTACHMENT, width_);
+    t.id_fbo = target(t.id, width, height);
+    t.id_depth = depth_buffer(GL_DEPTH_COMPONENT24, GL_DEPTH_ATTACHMENT, width, height);
     complete = complete && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    final_fbo_ = target(final_, width_);
+    t.final_fbo = target(t.final, width, height);
     complete = complete && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (!complete) {
@@ -234,14 +240,34 @@ bool Renderer::init(bool flip, int extra) {
     return true;
 }
 
+void Renderer::drop(int scale) {
+    Targets& t = targets_[scale - 1];
+    const GLuint fbos[] = {t.fbo, t.id_fbo, t.final_fbo};
+    glDeleteFramebuffers(3, fbos);
+    const GLuint rbs[] = {t.depth, t.id_depth};
+    glDeleteRenderbuffers(2, rbs);
+    const GLuint texs[] = {t.color, t.id, t.final};
+    glDeleteTextures(3, texs);
+    t = Targets{};
+}
+
+bool Renderer::set_scale(int scale) {
+    if (scale == scale_) return true;
+    if (scale < 1 || scale > kMostScale) return false;
+    if (!targets_[scale - 1].fbo && !make(scale)) {
+        notes_ += "gpu3d: no pictures " + std::to_string(scale) + " times the DS's: " + error_ + "\n";
+        error_.clear();
+        drop(scale);
+        return false;
+    }
+    scale_ = scale;
+    forget();
+    return true;
+}
+
 void Renderer::shutdown() {
     drop_textures();
-    const GLuint fbos[] = {fbo_, id_fbo_, final_fbo_};
-    glDeleteFramebuffers(3, fbos);
-    const GLuint rbs[] = {depth_, id_depth_};
-    glDeleteRenderbuffers(2, rbs);
-    const GLuint texs[] = {color_, id_, final_};
-    glDeleteTextures(3, texs);
+    for (int scale = 1; scale <= kMostScale; scale++) drop(scale);
     for (auto& textured : programs_)
         for (auto& mode : textured)
             for (Program& p : mode) {
@@ -253,7 +279,7 @@ void Renderer::shutdown() {
         if (p) glDeleteProgram(p);
         p = 0;
     }
-    fbo_ = depth_ = color_ = id_fbo_ = id_depth_ = id_ = final_ = final_fbo_ = 0;
+    scale_ = 1;
 }
 
 void Renderer::drop_textures() {
@@ -304,13 +330,12 @@ void Renderer::draw(const Frame& f) {
     const bool profile = profile_;  // (this call's only, drawn or not)
     profile_ = false;
     if (keep_ && f.recorded && f.tex_version && f.pal_version && f.recorded == drawn_ && f.tex_version == tex_version_ &&
-        f.pal_version == pal_version_ && options_ == drawn_options_ && fine_ == drawn_fine_) {
+        f.pal_version == pal_version_ && options_ == drawn_options_) {
         stats_.repeated++;
         return;
     }
     drawn_ = f.recorded;
     drawn_options_ = options_;
-    drawn_fine_ = fine_;
     auto t = std::chrono::steady_clock::now();
     auto lap = [&](uint64_t& us) {
         if (!profile) return;
@@ -329,6 +354,9 @@ void Renderer::draw(const Frame& f) {
     tex_version_ = f.tex_version;
     pal_version_ = f.pal_version;
     if (texture_bytes_ > kMaxTextureBytes) drop_textures();
+
+    const Targets& to = targets_[scale_ - 1];
+    const bool fine = scale_ > 1;
 
     // Depth, 0-1. Z-buffering: the 24-bit depth, which runs straight across the screen. W-buffering: melonDS
     // interpolates the depth (a w) perspective-correct, so it is 1 / depth that runs straight: 1 - near / depth, in
@@ -407,7 +435,7 @@ void Renderer::draw(const Frame& f) {
             // (half a pixel on: GL takes a pixel at its centre, melonDS's rasteriser at its corner)
             // (finer than the DS's: from where the vertex really is. That lies half a pixel further on than the DS's whole pixel, on the
             // average, so both pictures lie over each other)
-            const float px = float(v.x) + (fine_ ? float(v.part_x) / 256.0f : 0.5f), py = float(v.y) + (fine_ ? float(v.part_y) / 256.0f : 0.5f);
+            const float px = float(v.x) + (fine ? float(v.part_x) / 256.0f : 0.5f), py = float(v.y) + (fine ? float(v.part_y) / 256.0f : 0.5f);
             const float x = px / (0.5f * float(width_)) - 1.0f, y = py / 96.0f - 1.0f;
             const float z = std::max(depth_of(v.z > margin ? v.z - margin : 0), 0.0f) * 2.0f - 1.0f;
             verts_.push_back({x * w, y * w, z * w, w, float(v.r), float(v.g), float(v.b), (float(v.s) + kTexelIn) * su,
@@ -435,8 +463,8 @@ void Renderer::draw(const Frame& f) {
     }
     lap(stats_.textures_us);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
-    glViewport(0, 0, width_, 192);
+    glBindFramebuffer(GL_FRAMEBUFFER, to.fbo);
+    glViewport(0, 0, width(), height());
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_CULL_FACE);
     glDisable(GL_BLEND);
@@ -525,7 +553,7 @@ void Renderer::draw(const Frame& f) {
                                   float(clear_bits & 0xFF)};
     const bool edges = (dispcnt & (1 << 5)) && final_programs_[1];
     if (edges) {
-        glBindFramebuffer(GL_FRAMEBUFFER, id_fbo_);
+        glBindFramebuffer(GL_FRAMEBUFFER, to.id_fbo);
         glClearColor((clear_texel[0] + 0.25f) / 255.0f, (clear_texel[1] + 0.25f) / 255.0f,
                      (clear_texel[2] + 0.25f) / 255.0f, (clear_texel[3] + 0.25f) / 255.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -547,9 +575,11 @@ void Renderer::draw(const Frame& f) {
     lap(stats_.ids_us);
 
     // the final pass: edge marking, and the picture in the colour buffer's format
-    glBindFramebuffer(GL_FRAMEBUFFER, final_fbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, to.final_fbo);
     const GLuint final_program = final_programs_[edges];
     glUseProgram(final_program);
+    // (an outline one pixel of the picture's thick, in a finer one thinner than the DS's: as thick as that it ate Link's ears and boots)
+    glUniform2f(glGetUniformLocation(final_program, "u_size"), float(width()), float(height()));
     if (edges) {
         float edge[8 * 3];
         colors(f.edge, 8, edge);
@@ -560,9 +590,9 @@ void Renderer::draw(const Frame& f) {
         if (aa >= 0) glUniform1f(aa, (dispcnt & (1 << 4)) ? 1.0f : 0.0f);
     }
     glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, color_);
+    glBindTexture(GL_TEXTURE_2D, to.color);
     glActiveTexture(GL_TEXTURE2);
-    glBindTexture(GL_TEXTURE_2D, id_);
+    glBindTexture(GL_TEXTURE_2D, to.id);
     glActiveTexture(GL_TEXTURE0);
     static const float tri[] = {-1, -1, 3, -1, -1, 3};
     glEnableVertexAttribArray(0);
@@ -574,9 +604,9 @@ void Renderer::draw(const Frame& f) {
 }
 
 void Renderer::read(std::vector<uint32_t>& out) {
-    out.resize(size_t(width_) * 192);
-    glBindFramebuffer(GL_FRAMEBUFFER, final_fbo_);
-    glReadPixels(0, 0, width_, 192, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+    out.resize(size_t(width()) * size_t(height()));
+    glBindFramebuffer(GL_FRAMEBUFFER, targets_[scale_ - 1].final_fbo);
+    glReadPixels(0, 0, width(), height(), GL_RGBA, GL_UNSIGNED_BYTE, out.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
