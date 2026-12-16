@@ -66,15 +66,22 @@ vec4 polygon_pixel(vec3 vcolor, vec2 st, float polyalpha) {
 }
 )";
 
-// The ID pass (edge marking): the polygon's ID (64 added: drawn), and its depth in 24 bits, the high byte first.
-// TEXTURED: where the texture is opaque only.
+// The ID pass (edge marking): the polygon's ID (64 added: its edges are marked), and its depth in 24 bits, the high
+// byte first. TEXTURED: where the texture is opaque only, and not to be marked: the DS marks along a polygon's own
+// edges, never along what its texture cuts out (the pool of light at a cave's way out had a dark outline), and those
+// polygons are cut-outs, with nothing opaque at their edges.
 inline constexpr const char* kIdBody = R"(
 vec4 id_pixel(float id, float depth) {
     float z = floor(clamp(depth, 0.0, 1.0) * 16777215.0);
     float hi = floor(z / 65536.0);
     float rest = z - hi * 65536.0;
     float mid = floor(rest / 256.0);
-    return (vec4(floor(id + 0.5) + 64.0, hi, mid, rest - mid * 256.0) + 0.25) / 255.0;
+#if TEXTURED
+    float drawn = 0.0;
+#else
+    float drawn = 64.0;
+#endif
+    return (vec4(floor(id + 0.5) + drawn, hi, mid, rest - mid * 256.0) + 0.25) / 255.0;
 }
 )";
 

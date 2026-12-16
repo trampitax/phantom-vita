@@ -154,6 +154,11 @@ void colors(const uint16_t* src, int n, float* dst) {
     }
 }
 
+// What a polygon's texture coordinates are moved by, in their units (a sixteenth of a texel). The pixels of its first
+// line (or column) fall right on the texture's edge, and what the GPU interpolates there can come out just short of
+// it: in a texture that repeats, the other end's texels, a dark line along the top of every boulder.
+constexpr float kTexelIn = 0.5f;
+
 }  // namespace
 
 bool Renderer::init(bool flip) {
@@ -393,8 +398,8 @@ void Renderer::draw(const Frame& f) {
             // (half a pixel on: GL takes a pixel at its centre, melonDS's rasteriser at its corner)
             const float x = (float(v.x) + 0.5f) / 128.0f - 1.0f, y = (float(v.y) + 0.5f) / 96.0f - 1.0f;
             const float z = std::max(depth_of(v.z > margin ? v.z - margin : 0), 0.0f) * 2.0f - 1.0f;
-            verts_.push_back({x * w, y * w, z * w, w, float(v.r), float(v.g), float(v.b), float(v.s) * su,
-                              float(v.t) * sv, float(alpha), float(id)});
+            verts_.push_back({x * w, y * w, z * w, w, float(v.r), float(v.g), float(v.b), (float(v.s) + kTexelIn) * su,
+                              (float(v.t) + kTexelIn) * sv, float(alpha), float(id)});
         };
         for (uint32_t j = 1; j + 1 < p.count; j++) {
             put(f.verts[p.first]);
