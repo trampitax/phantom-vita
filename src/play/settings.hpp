@@ -14,6 +14,7 @@ struct Settings {
     int map_opacity = 60;  // per cent
     int layout = 0;        // kLayout
     bool wide = true;      // that layout wide; else the DS's picture stretched
+    bool fine = false;     // the 3D at twice the DS's size, where that is worth it (kLayout's `large`)
     bool fps = true;
 
     bool operator==(const Settings&) const = default;
@@ -23,13 +24,14 @@ struct Settings {
     bool save(const std::string& path) const;
 };
 
-constexpr Rect kWindow = {200, 72, 504, 380};  // (clear of every layout's text)
+constexpr Rect kWindow = {200, 34, 504, 428};  // (clear of every layout's text)
 
 // What is shown of it, for the display's side to draw.
 struct MenuView {
     bool button = false, open = false, spanish = false, can_wide = true;
     int row = 0;
     Settings now;
+    bool fine = false;  // the 3D is to be at twice the DS's size now: chosen, and no scene across both screens
 };
 // Into a 960x544 picture (0xAABBGGRR): the button at its place for the layout, the window.
 Rect menu_button(int layout);
@@ -46,6 +48,7 @@ public:
     const MenuView& view() const { return view_; }
     const Settings& now() const { return view_.now; }
     void set_layout(int layout) { view_.now.layout = layout; }
+    void set_fine(bool on) { view_.fine = on; }
     bool open() const { return view_.open; }
 
 private:

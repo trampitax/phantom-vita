@@ -790,6 +790,14 @@ nearest texels, so their pixels are 2 x 2 squares. The merge's shader is the sam
 the 3D cut down to it. On display, a picture finer than its place gets plain bilinear. Looked at on the PC: the village, the shop, a message, the pause,
 the map, the circle between places, the title; at 1 the same byte for byte. Nothing asks for it yet.
 
+**A finer picture, 4: the option.** "Resolution: Normal / Double" in our options window (`Settings::fine`, normal at first), at once, also
+while paused. `PlayHost::input` decides each refresh: at double only in the layouts that show the game large (`Layout::large`), and not in a
+scene across both screens (`gpu2d::two_screens`: the title, the shop's counter), where the 3D is drawn at every refresh. The present
+thread changes the size between two pictures (`follow_scale`); if there is no room it stays at normal and the log says so. To measure it: the
+report has a line for each size (the wait for the GPU after each picture; one picture in 97 timed part by part, `gpu_profile`), and the log's
+line a second ends with the pictures shown and the size. The FPS counter is the game's speed: if the GPU falls behind, the game keeps its
+speed and fewer pictures are shown, which only that column tells. On the PC: `--set fine=1`. Not yet run on the Vita.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

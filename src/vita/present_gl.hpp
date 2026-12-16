@@ -43,8 +43,11 @@ bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty);
 // Where the DS's screens go, before start or while running: at sizes that are not whole multiples, each DS pixel with
 // its edges blended over one of the display's, no more. (The bench's: both at 1x.) With set_compose.
 // The top one is drawn over the bottom one, as opaque as top_opacity says (1: entirely, 0: not at all). wide: a bottom screen whose picture is a
-// wide one (FrameData::wide) is shown whole; else the DS's 256 pixels of it.
-void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity = 1, bool wide = false);
+// wide one (FrameData::wide) is shown whole; else the DS's 256 pixels of it. scale: the 3D, and engine A's picture with it,
+// so many times finer than the DS's (1, 2), from the next picture on; at 1 if there is no room.
+void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity = 1, bool wide = false, int scale = 1);
+// How many pictures it has shown.
+unsigned shown();
 
 // Parts of the panel drawn over the screens too, where they are in it: text with no room beside them, our own window.
 struct Strip {

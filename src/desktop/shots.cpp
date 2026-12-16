@@ -25,6 +25,8 @@ void shot(const gpu2d::FrameData& d, const gpu3d::Frame& f, const std::string& p
         state = ok ? 1 : -1;
     }
     if (state < 0) return;
+    const int scale = ui::look_menu.fine ? 2 : 1;
+    if (!r3d.set_scale(scale) || !composer.set_scale(scale)) std::fprintf(stderr, "shots: no scale %d\n", scale);
     r3d.draw(f);
     composer.compose(d, r3d.texture());
     if (++n % static_cast<unsigned long>(every)) return;

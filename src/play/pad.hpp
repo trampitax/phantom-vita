@@ -12,6 +12,7 @@ struct Rect {
 struct Layout {
     Rect top, bottom;
     Rect text;  // what is left, for a few lines of text
+    bool large = false;  // the bottom one shown large enough for a 3D finer than the DS's
     bool over = false;  // the bottom one fills the display, the top one (as opaque as play::Settings says) and the text over it
 };
 constexpr int kLayouts = 4;
@@ -19,8 +20,8 @@ constexpr int kTwoScreens = 2;  // (both the same) in place of an `over` one whi
 constexpr Layout kLayout[kLayouts] = {
     // the bottom one over the whole display, stretched (a third wider than it should be), the top one, the map, in the corner
     // the game leaves free
-    {{712, 8, 240, 180}, {0, 0, 960, 544}, {712, 194, 240, 112}, true},
-    {{720, 2, 240, 180}, {0, 2, 720, 540}, {728, 196, 232, 346}},      // the bottom one large: where the game is played
+    {{712, 8, 240, 180}, {0, 0, 960, 544}, {712, 194, 240, 112}, true, true},
+    {{720, 2, 240, 180}, {0, 2, 720, 540}, {728, 196, 232, 346}, true},  // the bottom one large: where the game is played
     {{0, 92, 480, 360}, {480, 92, 480, 360}, {8, 466, 944, 76}},       // both the same
     {{0, 2, 720, 540}, {720, 2, 240, 180}, {728, 196, 232, 346}},      // the top one large: the map
 };

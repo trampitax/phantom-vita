@@ -13,7 +13,7 @@ namespace play {
 namespace {
 
 constexpr int kW = 960, kH = 544;
-enum Row { kMap, kOpacity, kScreens, kWide, kFps, kClose, kRows };
+enum Row { kMap, kOpacity, kScreens, kWide, kFine, kFps, kClose, kRows };
 constexpr int kRowTop = 70, kRowHigh = 48;  // in the window
 constexpr int kValueX = 250;                // where the values begin, in it
 
@@ -25,7 +25,8 @@ bool in(const Rect& r, int x, int y, int more = 0) {
 }
 // (a row that does nothing now)
 bool idle(const MenuView& v, int row) {
-    return (row == kOpacity && !v.now.map) || (row == kWide && !v.can_wide) || (v.now.layout != 0 && row != kScreens && row != kFps && row != kClose);
+    return (row == kOpacity && !v.now.map) || (row == kWide && !v.can_wide) ||
+           (row == kFine && !kLayout[v.now.layout].large) || (v.now.layout != 0 && row < kFine && row != kScreens);
 }
 
 struct Canvas {
@@ -77,6 +78,7 @@ void Settings::load(const std::string& path) {
         else if (k == "map_opacity" && v >= 10 && v <= 100) map_opacity = v / 10 * 10;
         else if (k == "layout" && v >= 0 && v < kLayouts) layout = v;
         else if (k == "wide") wide = v != 0;
+        else if (k == "fine") fine = v != 0;
         else if (k == "fps") fps = v != 0;
     }
 }
@@ -86,7 +88,7 @@ bool Settings::save(const std::string& path) const {
     const std::string next = path + ".new";  // (a battery that dies while it writes leaves the old one)
     std::FILE* f = std::fopen(next.c_str(), "w");
     if (!f) return false;
-    const bool ok = std::fprintf(f, "map=%d\nmap_opacity=%d\nlayout=%d\nwide=%d\nfps=%d\n", map, map_opacity, layout, wide, fps) > 0;
+    const bool ok = std::fprintf(f, "map=%d\nmap_opacity=%d\nlayout=%d\nwide=%d\nfine=%d\nfps=%d\n", map, map_opacity, layout, wide, fine, fps) > 0;
     if (std::fclose(f) != 0 || !ok) return false;
     std::remove(path.c_str());
     return std::rename(next.c_str(), path.c_str()) == 0;
@@ -114,8 +116,8 @@ void draw_menu(uint32_t* picture, const MenuView& v, int layout) {
     c.text(kWindow.x + (kWindow.w - width(title, 2)) / 2, kWindow.y + 18, 2, kEdge, title);
     const char* const help = es ? "Cruceta: elegir y cambiar   X: cerrar   O toca la pantalla" : "D-pad: choose and change   Cross: close   Or touch";
     c.text(kWindow.x + (kWindow.w - width(help, 1)) / 2, kWindow.y + 46, 1, kDim, help);
-    static const char* const kNames[2][kRows] = {{"Map", "Map opacity", "Screens", "Picture", "FPS counter", "Close"},
-                                                 {"Mapa", "Opacidad", "Pantallas", "Imagen", "Ver los FPS", "Cerrar"}};
+    static const char* const kNames[2][kRows] = {{"Map", "Map opacity", "Screens", "Picture", "Resolution", "FPS counter", "Close"},
+                                                 {"Mapa", "Opacidad", "Pantallas", "Imagen", "Resolución", "Ver los FPS", "Cerrar"}};
     static const char* const kScreenNames[2][kLayouts] = {{"Game + map", "Game large", "Two equal", "Map large"},
                                                           {"Juego + mapa", "Juego grande", "Dos iguales", "Mapa grande"}};
     for (int i = 0; i < kRows; i++) {
@@ -134,6 +136,7 @@ void draw_menu(uint32_t* picture, const MenuView& v, int layout) {
         if (i == kMap) value = v.now.map ? (es ? "Visible" : "Shown") : (es ? "Oculto" : "Hidden");
         if (i == kScreens) value = kScreenNames[es][v.now.layout];
         if (i == kWide) value = v.now.wide && v.can_wide ? (es ? "Panorámica" : "Wide") : (es ? "Estirada" : "Stretched");
+        if (i == kFine) value = v.now.fine ? (es ? "Doble" : "Double") : "Normal";
         if (i == kFps) value = v.now.fps ? (es ? "Sí" : "Yes") : "No";
         const int left = kWindow.x + kValueX, right = r.x + r.w - 20;
         c.text(left, y, 2, off ? kOff : kEdge, "<");
@@ -150,6 +153,7 @@ void Menu::change(int row, int by) {
     if (row == kOpacity) s.map_opacity = (s.map_opacity / 10 - 1 + by + 10) % 10 * 10 + 10;
     if (row == kScreens) s.layout = (s.layout + by + kLayouts) % kLayouts;
     if (row == kWide) s.wide = !s.wide;
+    if (row == kFine) s.fine = !s.fine;
     if (row == kFps) s.fps = !s.fps;
 }
 

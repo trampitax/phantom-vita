@@ -108,6 +108,14 @@ void PlayHost::input() {
         std::snprintf(buf, sizeof buf, "# screens %d at %.1f s\n", at, (last_ - start_) / 1000);
         keeper_.log(buf);
     }
+    // (a scene across both screens draws the 3D at every refresh, not at one in three: it stays at the DS's size)
+    const bool fine = menu_.now().fine && kLayout[shown_].large && !gpu2d::two_screens();
+    if (fine != menu_.view().fine) {
+        menu_.set_fine(fine), look = true;
+        char buf[60];
+        std::snprintf(buf, sizeof buf, "# 3D at %dx at %.1f s\n", fine ? 2 : 1, (last_ - start_) / 1000);
+        keeper_.log(buf);
+    }
     if (look) ui::play_look(shown_, menu_.view());
     if (o_.wide) {
         const bool wide = kLayout[shown_].over && menu_.now().wide;
@@ -213,12 +221,19 @@ void PlayHost::second(double now) {
     const uint64_t polygons = gx::counts.polygons;
     const bool slow = lost > 10;
     const auto at_pos = [this](uint32_t k) { return double(int32_t(rt_->peek32(0x027E0F94 + k))) / 4096; };  // (gPlayerPos)
+#ifdef __vita__
+    const unsigned shown = present::shown();  // (pictures: fewer than the refreshes when the GPU falls behind)
+#else
+    const unsigned shown = 0;
+#endif
     char buf[200];
     if (seconds_ == 0)
-        keeper_.log("time_s,course,map,speed,emulation_ms,worst_ms,worst_three_ms,waited_ms,lost_ms,polygons,x,y,z\n");
-    std::snprintf(buf, sizeof buf, "%.0f,%d,%d,%.3f,%.2f,%.1f,%.1f,%.0f,%.0f,%llu,%.1f,%.1f,%.1f\n", (now - start_) / 1000, course, map, speed,
+        keeper_.log("time_s,course,map,speed,emulation_ms,worst_ms,worst_three_ms,waited_ms,lost_ms,polygons,x,y,z,shown,scale\n");
+    std::snprintf(buf, sizeof buf, "%.0f,%d,%d,%.3f,%.2f,%.1f,%.1f,%.0f,%.0f,%llu,%.1f,%.1f,%.1f,%u,%d\n", (now - start_) / 1000, course, map, speed,
                   emu, double(emu_max_), double(three_max_), waited_, lost,
-                  (unsigned long long)((polygons - polygons_) / unsigned(in_second_)), at_pos(0), at_pos(4), at_pos(8));
+                  (unsigned long long)((polygons - polygons_) / unsigned(in_second_)), at_pos(0), at_pos(4), at_pos(8),
+                  shown - shown_before_, menu_.view().fine ? 2 : 1);
+    shown_before_ = shown;
     keeper_.log(buf);
     std::snprintf(buf, sizeof buf, "%.0f FPS", speed * kFull);  // (60: full speed)
     ui::play_text(0, menu_.now().fps ? buf : "");

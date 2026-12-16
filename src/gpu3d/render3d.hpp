@@ -30,6 +30,7 @@ public:
     // really is, not at a whole pixel of the DS's (Vertex::part_x). False, and as it was, if there is no room for them (notes()).
     static constexpr int kMostScale = 2;
     bool set_scale(int scale);
+    int scale() const { return scale_; }
     int width() const { return width_ * scale_; }
     int height() const { return 192 * scale_; }
     void set_source_dump(std::string prefix) { dump_prefix_ = std::move(prefix); }

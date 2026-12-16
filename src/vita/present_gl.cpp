@@ -61,7 +61,15 @@ gpu3d::Renderer g_r3d;
 bool g_r3d_ok = false;
 uint64_t g_r3d_us = 0;
 unsigned g_r3d_options = 0;
-uint64_t g_profiled = 0, g_compose_gpu_us = 0;  // one frame in g_profile_every timed with the GPU's time (glFinish)
+std::atomic<int> g_scale_wanted{1};  // set_screens
+bool g_no_fine = false;              // no room for it: not tried again
+// What the pictures took, by scale. One frame in g_profile_every is timed with the GPU's time (glFinish).
+struct ByScale {
+    uint64_t pictures = 0, wait_us = 0, composed = 0, compose_us = 0;
+    uint64_t drawn = 0, textures_us = 0, polygons_us = 0, ids_us = 0, final_us = 0;
+};
+ByScale g_by_scale[2];
+int g_last_scale = 0;  // the last pass's picture, 0 if it had no new one
 int g_profile_every = 0, g_check_every = 0;    // set_gpu3d_tests
 bool g_repeat = true;
 // set_gpu3d_tests's check, by how the frame's 3D came about: drawn, drawn and timed, kept from the frame before
@@ -382,6 +390,23 @@ bool init_gl() {
     return true;
 }
 
+// The size set_screens asked for, between two pictures.
+void follow_scale() {
+    const int scale = g_no_fine ? 1 : g_scale_wanted.load();
+    if (scale == g_r3d.scale()) return;
+    const uint64_t t = now_us();
+    if (!g_r3d.set_scale(scale) || !g_composer.set_scale(scale)) {
+        g_no_fine = true;
+        g_r3d.set_scale(1), g_composer.set_scale(1);
+        std::fprintf(stderr, "present: no finer 3D\n%s%s", g_r3d.notes().c_str(), g_composer.notes().c_str());
+        return;
+    }
+    static int lines = 0;
+    if (lines++ < 20)
+        std::fprintf(stderr, "present: the 3D at %dx from now (%.1f ms; free: cdram %u KiB)\n", scale, (now_us() - t) / 1000.0,
+                     unsigned(vglMemFree(VGL_MEM_VRAM) / 1024));
+}
+
 int thread_main(SceSize, void*) {
     if (!init_gl()) {
         // vitaGL owns the display now (its logo spins until a first frame): a red screen says it failed, the log why.
@@ -406,6 +431,7 @@ int thread_main(SceSize, void*) {
         const bool new_panel = g_panel_dirty->exchange(false);
         if (new_frame || new_panel) glFinish();
         const uint64_t t0 = now_us();
+        if (g_last_scale && (new_frame || new_panel)) g_by_scale[g_last_scale - 1].wait_us += t0 - tw, g_last_scale = 0;
         if (new_frame && g_compose) {
             g_read = g_middle.exchange(g_read) & 3;
             const gpu2d::FrameData& d = *g_data[g_read];
@@ -413,19 +439,28 @@ int thread_main(SceSize, void*) {
                 unsigned tex3d = 0;
                 const bool profile = g_gpu3d && g_profile_every > 0 && g_presents % unsigned(g_profile_every) == 0;
                 const uint64_t kept = g_r3d.stats().repeated;
+                const gpu3d::Renderer::Stats s0 = g_r3d.stats();
                 if (g_gpu3d && d.gpu3d) {
+                    follow_scale();
                     g_r3d.set_profile(profile);
                     const uint64_t t3 = now_us();
                     g_r3d.draw(g_frames3d[g_read]);
                     tex3d = g_r3d.texture();
                     g_r3d_us += now_us() - t3;
                 }
+                ByScale& by = g_by_scale[g_gpu3d ? g_r3d.scale() - 1 : 0];
+                g_last_scale = int(&by - g_by_scale) + 1;
+                by.pictures++;
+                if (profile) glFinish();
                 const uint64_t tc = now_us();
                 g_composer.compose(d, tex3d);
                 if (profile) {
                     glFinish();
-                    g_compose_gpu_us += now_us() - tc;
-                    g_profiled++;
+                    const gpu3d::Renderer::Stats& s1 = g_r3d.stats();
+                    by.compose_us += now_us() - tc, by.composed++;
+                    by.drawn += s1.profiled - s0.profiled, by.textures_us += s1.textures_us - s0.textures_us;
+                    by.polygons_us += s1.polygons_us - s0.polygons_us, by.ids_us += s1.ids_us - s0.ids_us;
+                    by.final_us += s1.final_us - s0.final_us;
                 }
                 if (g_check_every > 0 && g_gpu3d && d.gpu3d && g_presents % unsigned(g_check_every) == 0)
                     check_frame(d, g_frames3d[g_read], g_r3d.stats().repeated != kept ? 2 : profile ? 1 : 0);
@@ -575,13 +610,16 @@ void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool 
     gpu2d::set_gpu_3d(gpu3d);
 }
 
-void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity, bool wide) {
+void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity, bool wide, int scale) {
+    g_scale_wanted = scale;
     pthread_mutex_lock(&g_rects_mutex);
     g_rects[0] = top, g_rects[1] = bottom;
     g_top_opacity = top_opacity, g_wide_bottom = wide;
     pthread_mutex_unlock(&g_rects_mutex);
     g_scaled = true;
 }
+
+unsigned shown() { return g_presents; }
 
 void set_strips(const Strip* strips, int count) {
     pthread_mutex_lock(&g_rects_mutex);
@@ -687,15 +725,19 @@ std::string report() {
                           static_cast<unsigned long long>(c.bad_2d), static_cast<unsigned long long>(c.pixels_2d));
             r += buf;
         }
-        if (!g_profiled) return r;
-        const double p = s3.profiled ? double(s3.profiled) : 1.0;
-        std::snprintf(buf, sizeof buf,
-                      "display: some frames timed to the GPU's end (glFinish), ms: 3D set-up and textures %.2f, polygons %.2f, "
-                      "IDs %.2f, final %.2f; 2D composition %.2f (%llu frames)\n",
-                      s3.textures_us / p / 1000.0, s3.polygons_us / p / 1000.0, s3.ids_us / p / 1000.0,
-                      s3.final_us / p / 1000.0, g_profiled ? g_compose_gpu_us / double(g_profiled) / 1000.0 : 0.0,
-                      static_cast<unsigned long long>(g_profiled));
-        r += buf;
+        for (int i = 0; i < 2; i++) {
+            const ByScale& b = g_by_scale[i];
+            if (!b.pictures) continue;
+            const double p = b.drawn ? double(b.drawn) : 1.0;
+            std::snprintf(buf, sizeof buf,
+                          "display: the 3D at %dx: %llu pictures, then waiting for the GPU %.2f ms each; some timed to the GPU's end (glFinish), ms: 3D "
+                          "set-up and textures %.2f, polygons %.2f, IDs %.2f, final %.2f (%llu drawn); 2D composition %.2f (%llu)\n",
+                          i + 1, static_cast<unsigned long long>(b.pictures), b.wait_us / double(b.pictures) / 1000.0, b.textures_us / p / 1000.0,
+                          b.polygons_us / p / 1000.0, b.ids_us / p / 1000.0, b.final_us / p / 1000.0,
+                          static_cast<unsigned long long>(b.drawn), b.composed ? b.compose_us / double(b.composed) / 1000.0 : 0.0,
+                          static_cast<unsigned long long>(b.composed));
+            r += buf;
+        }
     }
     return r;
 }

@@ -246,7 +246,7 @@ void play_draw() {
 void place_screens() {
     const play::Layout& l = play::kLayout[play_at];
     const float opacity = !l.over ? 1 : menu.now.map ? float(menu.now.map_opacity) / 100 : 0;
-    present::set_screens(l.top, l.bottom, opacity, l.over);
+    present::set_screens(l.top, l.bottom, opacity, l.over, menu.fine ? 2 : 1);
 }
 
 }  // namespace

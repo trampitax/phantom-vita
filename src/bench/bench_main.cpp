@@ -235,6 +235,7 @@ struct Args {
         else if (k == "wide") wide = v != 0;
         else if (k == "shots") shots = v;
         else if (k == "layout") settings.layout = std::clamp(v, 0, play::kLayouts - 1);
+        else if (k == "fine") settings.fine = v != 0;
         else if (k == "language") language = std::clamp(v, 0, 5);
         else if (k == "pace") pace = v != 0;
         else return false;
@@ -842,6 +843,7 @@ int main(int argc, char** argv) {
     const char* const kind = a.play ? "play" : "bench";
     if (a.play) {
         a.gpu2d = 3, a.gpu3d = 2, a.frames = 0, a.wide = true;
+        a.gpu_profile = 97;  // (a picture now and then, at every phase of the game's three refreshes)
         a.language = play::system_language();
         play::pad_start();
     }

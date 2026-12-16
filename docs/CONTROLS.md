@@ -88,6 +88,7 @@ While the game is paused (Start), and in its title and file menus, there is an *
 | Map opacity | 10% to 100% |
 | Screens | The screen layout, as the right stick does |
 | Picture | Wide (you see more to the sides) or stretched (the DS's picture) |
+| Resolution | Normal (the DS's) or double: the 3D drawn with twice the pixels each way. The title, the shop and other scenes across both screens stay at normal, and so do the layouts with the game small |
 | FPS counter | Shows or hides it |
 
 Up and Down choose, Left, Right and Circle change, Cross closes. By touch: the arrows, or the row itself; outside the window closes it.
