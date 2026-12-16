@@ -5,7 +5,6 @@
 #include "vec.hpp"
 
 #include <atomic>
-#include <chrono>
 #include <cstdio>
 #include <thread>
 
@@ -420,7 +419,6 @@ enum { kIdle, kGiven, kBegun };
 std::atomic<int> g_state{kIdle};
 gx::Signal* g_signal = nullptr;  // (never destroyed: the thread waits on it to the end of the program)
 bool g_threaded = false;
-bool g_polls = false;  // the thread looks for work every 100 us, not woken: giving it costs nothing, but it begins later
 struct {
     SPU* spu;
     int batch;
@@ -438,18 +436,9 @@ bool begin_job() {
     return true;
 }
 
-void nap() {
-#ifdef __vita__
-    sceKernelDelayThread(100);
-#else
-    std::this_thread::sleep_for(std::chrono::microseconds(100));
-#endif
-}
-
 [[noreturn]] void thread_loop() {
     for (;;) {
-        if (g_polls) nap();
-        else g_signal->wait();
+        g_signal->wait();
         begin_job();
     }
 }
@@ -478,7 +467,7 @@ bool give(SPU& s, int batch, u32 cycles) {
             if (!copy_ahead(c, cycles * u32(batch))) return false;
     g_job = {&s, batch, cycles};
     g_state.store(kGiven);
-    if (!g_polls) g_signal->post();
+    g_signal->post();
     counts.given++;
     return true;
 }
@@ -517,12 +506,11 @@ void finish() {
     while (g_state.load(std::memory_order_acquire) != kIdle) gx::spin();
 }
 
-void install(melonDS::NDS& n, bool ours, int threaded, void (*after)(SPU&)) {
+void install(melonDS::NDS& n, bool ours, bool threaded, void (*after)(SPU&)) {
     finish();
     g_ours = ours;
     g_after = after;
     g_threaded = threaded && ours;
-    g_polls = threaded >= 2;
     if (g_threaded && !g_signal) start_thread();
     n.SchedList[melonDS::Event_SPU].Funcs[0] = mix;
 }

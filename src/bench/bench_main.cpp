@@ -26,11 +26,12 @@
 //   one each gpu2d_dump_every (none if 0), go to the card as composed (bench-NN-gpu2d-FFFFF.bin: tools/gpu2d_replay);
 //   gpu2d_in_place 1|0: the frame's data written straight into its texture (after glFinish), or by glTexSubImage2D.
 //   arm7_fast 1|0: the ARM7 run by src/arm7, or by melonDS's interpreter; the same result either way.
+//   arm7_compiled 1|0: with arm7_fast, its program compiled beforehand (tools/arm7_gen.py), or interpreted; the same too.
 //   arm7_sleep 1|0: fewer stops of the ARM9 while the ARM7 sleeps (src/arm7/sleep.hpp).
 //   gx_fast 1|0: the geometry engine by src/gx, or by melonDS; the same result either way.
 //   skip_waits 1|0 (with gx_fast): loops that wait for the geometry engine or the divider cut short (src/gx/gx.hpp).
 //   spu_fast 1|0: the sound mixed by src/spu, or by melonDS; the same samples either way.
-//   spu_thread 0|1|2 (with spu_fast): 1, 2 on a thread of its own, the same samples too (src/spu/spu.hpp).
+//   spu_thread 1|0 (with spu_fast): on a thread of its own, the same samples too (src/spu/spu.hpp).
 //   spu_trace 1 (desktop): the sound after each mix, hashed into <out>.spu (src/desktop/spu_trace.hpp).
 //   gx_instant 0|1|2 (with gx_fast): the geometry engine taking no time (src/gx/gx.hpp), which is not melonDS's
 //     timing; 1 in place, 2 on a thread of its own, the same result.
@@ -74,6 +75,7 @@
 #include "probes.hpp"
 #include "spu.hpp"
 #include "gx.hpp"
+#include "arm7.hpp"
 #include "sleep.hpp"
 #include "renderer.hpp"
 #include "ph_temple.hpp"
@@ -152,15 +154,16 @@ struct Args {
     int gpu3d = 0;
     bool gpu2d_fast = true;
     bool arm7_fast = true;
+    bool arm7_compiled = true;
     bool arm7_sleep = true;
     bool arm7_trace = false;
     bool gx_fast = true;
     bool skip_waits = true;
-    int gx_instant = 0;
+    int gx_instant = 2;
     bool gx_trace = false;
     bool arm9_calls = true;  // the recompiled game's computed calls by src/arm9/calls.cpp
     bool spu_fast = true;
-    int spu_thread = 0;
+    bool spu_thread = true;
     bool spu_trace = false;
     // The present thread's tests (present::set_gpu3d_tests): one frame in N timed on the GPU; an unchanged 3D picture
     // kept, not drawn again; one frame in N checked against a full draw
@@ -199,13 +202,14 @@ struct Args {
         else if (k == "gpu3d") gpu3d = v;
         else if (k == "gpu2d_fast") gpu2d_fast = v != 0;
         else if (k == "arm7_fast") arm7_fast = v != 0;
+        else if (k == "arm7_compiled") arm7_compiled = v != 0;
         else if (k == "arm7_sleep") arm7_sleep = v != 0;
         else if (k == "arm7_trace") arm7_trace = v != 0;
         else if (k == "gx_fast") gx_fast = v != 0;
         else if (k == "skip_waits") skip_waits = v != 0;
         else if (k == "gx_instant") gx_instant = v;
         else if (k == "spu_fast") spu_fast = v != 0;
-        else if (k == "spu_thread") spu_thread = v;
+        else if (k == "spu_thread") spu_thread = v != 0;
         else if (k == "spu_trace") spu_trace = v != 0;
         else if (k == "gx_trace") gx_trace = v != 0;
         else if (k == "arm9_calls") arm9_calls = v != 0;
@@ -225,11 +229,11 @@ struct Args {
         std::snprintf(buf, sizeof buf,
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
                       "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d gpu2d=%d "
-                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d arm7_fast=%d arm7_sleep=%d gx_fast=%d skip_waits=%d gx_instant=%d spu_fast=%d spu_thread=%d "
+                      "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d arm7_fast=%d arm7_compiled=%d arm7_sleep=%d gx_fast=%d skip_waits=%d gx_instant=%d spu_fast=%d spu_thread=%d "
                       "gpu_profile=%d gpu3d_repeat=%d gpu3d_check=%d sound=%d arm9_calls=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
                       sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d, gpu2d_flip, gpu2d_in_place, gpu3d, gpu3d_options, gpu2d_fast,
-                      arm7_fast, arm7_sleep, gx_fast, skip_waits, gx_instant, spu_fast, spu_thread, gpu_profile, gpu3d_repeat, gpu3d_check, sound, arm9_calls);
+                      arm7_fast, arm7_compiled, arm7_sleep, gx_fast, skip_waits, gx_instant, spu_fast, spu_thread, gpu_profile, gpu3d_repeat, gpu3d_check, sound, arm9_calls);
         return buf;
     }
 };
@@ -626,6 +630,7 @@ void* bench_thread(void* p) {
     opt.fps_probe = a.fps_probe;
     ntr::set_render_timing(a.timing != 0);  // (it reads the clock ~800 times a frame)
     bench::probes_timing(a.timing);
+    arm7::use_compiled(a.arm7_compiled);
     arm7::set_sleep(a.arm7_sleep);
 #ifndef __vita__
     const bool trace = a.arm7_trace && arm7_trace::open((a.out.string() + ".arm7").c_str());
@@ -718,6 +723,12 @@ void* bench_thread(void* p) {
         }
         std::snprintf(line, sizeof line, "waits: %llu loops cut short, %llu turns not taken\n",
                       (unsigned long long)gx::bus_counts.waits, (unsigned long long)gx::bus_counts.turns);
+        report += line;
+    }
+    if (a.arm7_fast && a.arm7_compiled) {
+        char line[120];
+        std::snprintf(line, sizeof line, "ARM7 program: %d of %d compiled pieces in use\n", arm7::pieces_in_memory(),
+                      arm7::compiled_pieces());
         report += line;
     }
     if (a.spu_thread) {

@@ -80,14 +80,37 @@ add_custom_command(
   DEPENDS ${NTR_ENGINE_DIR}/frontend/res/fonts/Inter-Bold.ttf ${NTR_ENGINE_DIR}/cmake/EmbedFont.cmake
   VERBATIM)
 
+# ---- the game's ARM7 program, compiled from the same ROM (tools/arm7_gen.py); without it, it is interpreted ----
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(PH_ROM "${CMAKE_CURRENT_SOURCE_DIR}/source/zelda-ph.nds" CACHE FILEPATH "The player's own ROM, for its ARM7 program")
+foreach(n RANGE 1 8)
+  list(APPEND PH_ARM7_SRC ${CMAKE_CURRENT_BINARY_DIR}/arm7_program_${n}.cpp)
+endforeach()
+set(PH_ARM7_NONE ${CMAKE_CURRENT_BINARY_DIR}/arm7_no_program.cpp)
+set(PH_ARM7_BIOS ${NTR_ENGINE_DIR}/third_party/melonDS/src/FreeBIOS_Data.h)
+if(EXISTS "${PH_ROM}")
+  set(PH_ARM7_ROM "${PH_ROM}")
+else()
+  message(WARNING "No ROM at ${PH_ROM} (PH_ROM): the ARM7's program will be interpreted, which is slower")
+  set(PH_ARM7_ROM "-")
+endif()
+set(PH_ARM7_GEN ${CMAKE_CURRENT_SOURCE_DIR}/tools/arm7_gen.py)
+add_custom_command(OUTPUT ${PH_ARM7_SRC}
+  COMMAND ${Python3_EXECUTABLE} ${PH_ARM7_GEN} ${PH_ARM7_ROM} ${PH_ARM7_BIOS} ${PH_ARM7_SRC}
+  DEPENDS ${PH_ARM7_GEN} ${PH_ARM7_BIOS} VERBATIM)
+add_custom_command(OUTPUT ${PH_ARM7_NONE}
+  COMMAND ${Python3_EXECUTABLE} ${PH_ARM7_GEN} - ${PH_ARM7_BIOS} ${PH_ARM7_NONE}
+  DEPENDS ${PH_ARM7_GEN} ${PH_ARM7_BIOS} VERBATIM)
+set_source_files_properties(${PH_ARM7_SRC} ${PH_ARM7_NONE} PROPERTIES COMPILE_OPTIONS "-fwrapv;-w")
+
 add_executable(ph_bench
-  src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/arm9/calls.cpp src/arm9/memory.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp
+  ${PH_ARM7_SRC} src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/arm9/calls.cpp src/arm9/memory.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp
   ${PH_SRC}/ph_game.cpp ${PH_SRC}/ph_hooks.cpp ${PH_SRC}/ph_pad_hooks.cpp ${PH_SRC}/ph_text.cpp
   ${PH_SRC}/ph_warp.cpp ${PH_SRC}/ph_temple.cpp ${PH_HD_FONT_SRC})
 target_include_directories(ph_bench PRIVATE src/bench src/arm7 src/arm9 src/gx src/spu src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
 target_compile_options(ph_bench PRIVATE -O2)
 # (melonDS's geometry and sound count on signed numbers that wrap around)
-set_source_files_properties(src/gx/gx.cpp src/spu/spu.cpp PROPERTIES COMPILE_OPTIONS -fwrapv)
+set_source_files_properties(src/gx/gx.cpp src/spu/spu.cpp src/arm7/arm7.cpp PROPERTIES COMPILE_OPTIONS -fwrapv)
 # The runtime and melonDS call each other: listed twice for linkers that search each archive once ($<LINK_GROUP:RESCAN>
 # is not offered for the Vita platform).
 target_link_libraries(ph_bench PRIVATE ph_game ntr_runtime melonds_core ntr_runtime melonds_core ntr_common)
@@ -178,7 +201,7 @@ if(NOT VITA)
 
   # A frame the Vita composed (gpu2d=3 with gpu2d_dumps), composed again here and set beside it, picture by picture.
   # The ARM7 (src/arm7) against melonDS's interpreter, over random code.
-  add_executable(arm7_fuzz src/desktop/arm7_fuzz.cpp src/arm7/arm7.cpp)
+  add_executable(arm7_fuzz src/desktop/arm7_fuzz.cpp src/arm7/arm7.cpp ${PH_ARM7_NONE})
   target_include_directories(arm7_fuzz PRIVATE src/arm7)
   target_compile_options(arm7_fuzz PRIVATE -O2 -fwrapv)
   target_link_libraries(arm7_fuzz PRIVATE melonds_core ntr_runtime melonds_core ntr_common)

@@ -569,7 +569,7 @@ ARM9 21, geometry 12.3, scheduler 11.3 (with what it calls), ARM7 8.9, 2D record
 
 ### The geometry engine on a thread of its own (2026-12-16)
 
-`gx_instant=2`. The engine's work (12.3 ms of the refresh that draws, run 37)
+`gx_instant=2` (the default since run 40). The engine's work (12.3 ms of the refresh that draws, run 37)
 goes to another core. In its way: how long melonDS's engine takes over a polygon depends on whether the polygon is kept, so with
 its timing each thread would wait for the other at every one. So the engine here takes no time: a command is done when it is
 written, the ARM9 never waits, and only a SwapBuffers holds the queue until the VBlank. Not melonDS's timing any more.
@@ -593,7 +593,7 @@ Timed, the geometry went from 4.2 to 0.55 ms a frame, with the rest unchanged: A
 
 ### The sound mixed on a thread of its own (2026-12-16)
 
-`spu_thread` (0, off by default). The mix is most of the scheduler's time, and little waits for it: the ARM7's
+`spu_thread` (on by default since run 40). The mix is most of the scheduler's time, and little waits for it: the ARM7's
 reads and writes of the sound registers, the next mix, the frame's end. `src/spu/spu.cpp` gives each mix (32 samples, some 17 a
 frame) to another thread, and melonDS's functions that touch the SPU wait for it first (`--wrap`).
 
@@ -609,9 +609,41 @@ Exact: the SPU's state after each mix (`spu_trace`) and, with the thread really 
 out (`sound_dump`), the same as without it, over the same three scripts. Configs 40 (woken), 41 (looks), 42 (40, timed).
 
 **On the Vita (runs 40 to 42).** Woken for each mix (1): 47.1 frames/s, 21.2 ms a frame (run 38: 43.8, 22.8). Looking for work
-(2): 44.7; half the mixes were needed before it had looked. So 1 it is. The refreshes by threes: 40.7 + 2 x 11.8 = 63.6 ms, against 50.2
-at full speed. Timed, the scheduler went from 6.65 to 5.04 ms a frame, the rest as it was: ARM9+runtime 9.0, ARM7 8.0, 2D
+(2): 44.7; half the mixes were needed before it had looked. So it is woken, and the other way is gone. The refreshes by
+threes: 40.7 + 2 x 11.8 = 63.6 ms, against 50.2 at full speed. Timed, the scheduler went from 6.65 to 5.04 ms a frame, the rest as it was: ARM9+runtime 9.0, ARM7 8.0, 2D
 recording 3.05. 13,057 of the 30,060 mixes were still being made when something needed them.
+
+### The ARM7's program compiled beforehand (2026-12-16)
+
+`arm7_compiled` (on by default). The ARM7 is 8 ms of every Vita frame, and nearly all of it is decoding: some 26,000 instructions a
+frame, each with a branch the CPU cannot foresee. But it runs one program all game, copied from the ROM to the WRAM at the
+start. `tools/arm7_gen.py` takes it from the player's ROM when building (`PH_ROM`; without one it is interpreted), with the BIOS
+(melonDS's own), follows its branches and writes it as C++: 14,685 instructions in 1,110 pieces. The output holds the game's code and
+stays in the build folder.
+
+- **The same code for both.** `src/arm7/core.hpp` has the instructions, taken out of the interpreter; a piece calls them with the
+  instruction a constant, and the compiler does the decoding.
+- **Time is looked at once a block**, only entered with time for all of it; what is left of a slice is interpreted. Looking
+  after each instruction, as the first version did, took the compiler over 11 minutes and 4.6 GB for one file.
+- **Each kind of instruction cut down once** (`Core::arm_as`). With the whole decoder inlined at each place, the Vita's compiler had
+  finished none of the eight files after 19 minutes; now its build takes 4.
+- **A piece is used only if its code is what is in memory**, looked at every eight frames, and when the WRAM is mapped
+  anew. The report says how many are in use.
+- **A trap**: the first version looked when `NDS::NumFrames` changed, which this runtime never moves. It looked once, before the
+  program was there, and 95 % went on being interpreted with every comparison passing. Count what runs, not only whether
+  it is right.
+
+Of the instructions run in the walk, 92 % are compiled; the rest are the slices' ends, and what changes the CPU's mode.
+Exact: the ARM7's state after each slice, the sound and the 3D pictures are those of melonDS's interpreter (`arm7_fast=0`) over the walk
+(1800 frames), the menus (1500) and the start (3000). On the PC the ARM7 goes from 0.64 to 0.44 ms a frame, timed. Configs 43, and
+44 (timed).
+
+`arm7_fuzz` had a hole: a long slice that ended otherwise is run again one instruction at a time to tell where, and the round could
+end before getting there. It now goes on to the end, and compares the memory after each long slice. Every case so far (3000
+rounds, seed 3) is code that wrote over itself or data run as code, which are left out on purpose.
+
+**2D recording: not worth it.** Its 3 ms in run 42 are mostly the bench's own clock, read some 770 times a frame when timing; what it
+really takes was put at 0.6 to 0.8 ms. Left as it is.
 
 ## Faults seen on the Vita, and what ended them
 

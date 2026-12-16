@@ -21,11 +21,11 @@ namespace spu {
 // Takes the sound's events of this console, once and for all; `after`, if any, is called after each. With `ours` off
 // melonDS still mixes (for comparing).
 //
-// With `threaded` (1: the thread is woken for each mix; 2: it looks for one every 100 us) each mix is done on a thread of its own, with the same result. What it needs of the DS's memory (the
+// With `threaded` each mix is done on a thread of its own, with the same result. What it needs of the DS's memory (the
 // next bytes of each channel's sound) is copied when the event comes; the rest is the SPU's own, and everything of
 // melonDS's that touches it waits for the mix first (finish(), through the linker's --wrap). A mix the thread has not
 // begun by then is done there and then by who needs it. With sound capture on, which writes to memory, no thread.
-void install(melonDS::NDS& n, bool ours, int threaded, void (*after)(melonDS::SPU&));
+void install(melonDS::NDS& n, bool ours, bool threaded, void (*after)(melonDS::SPU&));
 
 // Until the mix that was given to the thread is done.
 void finish();

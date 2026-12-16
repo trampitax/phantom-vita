@@ -190,7 +190,7 @@ int main(int argc, char** argv) {
         });
         // a slice of many instructions that ends otherwise is run again one at a time, to tell where they part
         u32 again = 0;
-        for (u32 s = 0; s < (one_by_one ? 600u : 60u); s++) {
+        for (u32 s = 0; s < (one_by_one ? 600u : 60u) || again; s++) {
             const u32 len = one_by_one || again || rnd(3) ? 1 : 1 + rnd(300);
             u32 before[16], i = 0;
             std::memcpy(before, p.a->ARM7.R, sizeof before);
@@ -210,7 +210,7 @@ int main(int argc, char** argv) {
             arm7::execute(p.b->ARM7);
             steps++;
             const char* what = differs(*p.a, *p.b);
-            if (!what && s % 20 == 19) what = memory_differs(*p.a, *p.b);
+            if (!what && (len > 1 || again || s % 20 == 19)) what = memory_differs(*p.a, *p.b);
             if (what && len > 1) {
                 p.both([&](NDS& n) { saved.give(n); });
                 again = 300;

@@ -17,4 +17,10 @@ namespace arm7 {
 // What ARMv4::Execute<Interpreter> does: runs until NDS::ARM7Timestamp reaches NDS::ARM7Target, or the CPU halts.
 void execute(melonDS::ARMv4& cpu);
 
+// The game's ARM7 program compiled beforehand (tools/arm7_gen.py, from the ROM, when the build has one), in place of the
+// interpreter wherever what is in memory is that program; the same result, cycle by cycle. On unless switched off.
+void use_compiled(bool on);
+int compiled_pieces();  // how many there are (0: built without a ROM)
+int pieces_in_memory();  // and how many of them were the program in memory, the last time that was looked at
+
 }  // namespace arm7

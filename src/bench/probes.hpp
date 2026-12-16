@@ -36,7 +36,7 @@ void probes_arm7(bool ours, void (*after)(melonDS::ARMv4&));
 void probes_gx(bool ours, void (*after)(melonDS::GPU3D&));
 
 // The same for the sound mixer: src/spu, or melonDS's.
-void probes_spu(bool ours, int threaded, void (*after)(melonDS::SPU&));
+void probes_spu(bool ours, bool threaded, void (*after)(melonDS::SPU&));
 
 // 0: off (the wrappers only forward the call); N: time one call in N.
 void probes_timing(int sample_every);

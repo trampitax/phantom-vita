@@ -193,7 +193,7 @@ extern "C" void __wrap__ZN7melonDS3DMA3RunEv(melonDS::DMA* t) {
     if (!g_gx_ours || !gx::run_dma(*t)) __real__ZN7melonDS3DMA3RunEv(t);
 }
 bool g_spu_ours = true;
-int g_spu_threaded = 0;
+bool g_spu_threaded = false;
 void (*g_spu_after)(melonDS::SPU&) = nullptr;
 inline void after_system(melonDS::NDS& n) {
     static melonDS::NDS* known = nullptr;
@@ -238,7 +238,7 @@ void probes_gx(bool ours, void (*after)(melonDS::GPU3D&)) {
     g_gx_after = after;
 }
 
-void probes_spu(bool ours, int threaded, void (*after)(melonDS::SPU&)) {
+void probes_spu(bool ours, bool threaded, void (*after)(melonDS::SPU&)) {
     g_spu_ours = ours;
     g_spu_threaded = threaded;
     g_spu_after = after;
