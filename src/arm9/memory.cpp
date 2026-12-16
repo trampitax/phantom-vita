@@ -8,6 +8,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include "NDS.h"
 #include "memory.hpp"
@@ -41,11 +42,16 @@ void align_memories(melonDS::NDS& n) {
 
 bool arm9::memories_aligned() { return g_aligned; }
 
+// The console's memory is also cleared before it is made. melonDS leaves some members as they come: GPU::CaptureEnable, for one, is
+// neither given a value nor reset, and with a byte of something else in it the game never got past its first refresh
+// on the Vita (play-01). Fresh memory is zeros on the PC; on the Vita it is whatever the shader compiler left there.
+//
 // NDS::NDS(NDSArgs&&, int, void*), linked with -Wl,--wrap. Its two names are one function in melonDS; which of them the
 // runtime calls is the compiler's choice, and only a name that is wrapped comes through here.
 #define WRAP_CONSTRUCTOR(sym)                                                                                      \
     extern "C" void __real_##sym(melonDS::NDS*, melonDS::NDSArgs&&, int, void*);                                   \
     extern "C" void __wrap_##sym(melonDS::NDS* n, melonDS::NDSArgs&& args, int type, void* user) {                 \
+        std::memset(static_cast<void*>(n), 0, sizeof *n);                                                          \
         __real_##sym(n, std::move(args), type, user);                                                              \
         align_memories(*n);                                                                                        \
     }

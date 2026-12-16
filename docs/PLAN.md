@@ -727,6 +727,13 @@ numbers are the first way's again: 18.7 frames/s emulated, 1191 of 1801 shown, 6
 `glGetShaderInfoLog` is empty for Cg (the errors come through vitashark's log callback); one large program takes the
 compiler over 15 s and the heap the emulation needs (split into small programs, compiled before the game starts).
 
+**The game's start never got past its first refresh (play-01, play-02).** 231 ms a refresh for ever, no crash: the game's
+start waited in a loop. `GPU::CaptureEnable` of melonDS is neither given a value when made nor reset. Fresh memory is zeros on the
+PC; on the Vita the shader compiler had used it before. The bench never showed it: it loads a state over the start, and the state brings
+the value. Reproduced on the PC with `MALLOC_PERTURB_=165`, narrowed to that one byte by dirtying parts of the block. Now the whole
+console's memory is cleared before it is made (`src/arm9/memory.cpp`). Worth repeating with new code: the start and the walk under
+`MALLOC_PERTURB_` of 1, 90, 165 and 254 give the same traces as without.
+
 ## Upstream policy
 
 `upstream/phantom-tracks` stays an unmodified submodule. Changes the Vita needs before upstream accepts them (or that

@@ -45,6 +45,7 @@ bool PlayHost::on_frame(const ntr::Frame& f) {
     if (frames_ == 0) {
         start_ = last_ = second_start_ = now;
         ph::padhooks::set_active(true);
+        ui::status("");  // (the start's last words)
         if (!o_.state.empty()) rt_->request_load_state(std::move(o_.state));
     }
     frames_++;
