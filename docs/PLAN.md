@@ -642,6 +642,12 @@ Exact: the ARM7's state after each slice, the sound and the 3D pictures are thos
 end before getting there. It now goes on to the end, and compares the memory after each long slice. Every case so far (3000
 rounds, seed 3) is code that wrote over itself or data run as code, which are left out on purpose.
 
+**On the Vita (runs 43, 44).** 56.4 frames/s, 17.7 ms a frame (run 40: 47.1, 21.2). Timed, the ARM7 went from 8.0 to 4.4 ms, the rest
+as it was. The refreshes by threes: 36.2 + 8.7 + 8.3 = 53.2 ms against 50.2; 116 of the 600 threes fit, and the 95th percentile
+is 58.6, so full speed that holds takes some 8 ms less a three, not 3. One long stop, 270 ms over two refreshes near the
+end, with 20 times the ARM7 slices and much DMA and I/O: it looks like the game loading something. Next in
+size, timed, in the refresh that draws: ARM9+runtime (some 21 ms), scheduler 9.2, ARM7 5.0.
+
 **2D recording: not worth it.** Its 3 ms in run 42 are mostly the bench's own clock, read some 770 times a frame when timing; what it
 really takes was put at 0.6 to 0.8 ms. Left as it is.
 
