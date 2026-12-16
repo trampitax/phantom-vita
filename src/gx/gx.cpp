@@ -322,17 +322,30 @@ int clip_plane(const GPU3D& g, Vertex* v, int n, int start) {
 
 // ---- polygons ----
 
+// A vertex's place on the screen in 256ths of a pixel, in HiresPosition, which nothing else here uses: FinalPosition is the DS's, whole
+// pixels, cut down; this is where it would have been, always within that pixel (the DS's divider loses a bit at times).
+INLINE void fine(Vertex& v, double x, double y) {
+    const auto within = [](s32 pixel, double at) {
+        const s32 part = s32(at * 256.0) - pixel * 256;
+        return pixel * 256 + (part < 0 ? 0 : part > 255 ? 255 : part);
+    };
+    v.HiresPosition[0] = within(v.FinalPosition[0], x);
+    v.HiresPosition[1] = within(v.FinalPosition[1], y);
+}
+INLINE void move_x(Vertex& v, s32 x) { v.FinalPosition[0] = x, v.HiresPosition[0] = x * 256; }
+
 // A vertex's place on the screen and its depth (Z-buffering), from its position (W already cut to 24 bits).
 INLINE void project(const GPU3D& g, Vertex& v, s32& depth) {
     const s32 x = v.Position[0], y = v.Position[1], z = v.Position[2], w = v.Position[3];
     if (w == 0) {
         v.FinalPosition[0] = v.FinalPosition[1] = 0;
+        v.HiresPosition[0] = v.HiresPosition[1] = 0;
         depth = 0x7FFE00;
         return;
     }
     u32 px = u32(x) + u32(w), py = u32(w) - u32(y);
     const double r = 1.0 / double(w);
-    const double across = double(px);
+    const double across = double(px), along = double(py);
     // Below, n * r is within 2^-30 of n / w, which is a whole number or at least 2^-24 short of the next one: with
     // 2^-28 added, cutting the fraction off gives the integer division's result.
     constexpr double kBias = 1.0 / double(1 << 28);
@@ -357,18 +370,29 @@ INLINE void project(const GPU3D& g, Vertex& v, s32& depth) {
         }
     }
     v.FinalPosition[0] = s32((px + g.Viewport[0]) & 0x1FF);
-    if (g_extra) {
+    v.FinalPosition[1] = s32((py + g.Viewport[3]) & 0xFF);
+    const double fx = across * g.Viewport[4] * (r * 0.5) + double(g.Viewport[0]);
+    const double fy = along * g.Viewport[5] * (r * 0.5) + double(g.Viewport[3]);
+    if (!g_extra) {
+        fine(v, fx, fy);
+    } else {
         const bool whole = wide.matrix && g.Viewport[0] <= 16 && g.Viewport[2] >= 240;
-        if (whole) wide.seen = true, v.FinalPosition[0] = s32(u32(across * (256 + 2 * g_extra) * (r * 0.5) + kBias) & 0x1FF);
-        else {
+        if (whole) {
+            wide.seen = true;
+            const double wx = across * (256 + 2 * g_extra) * (r * 0.5);
+            v.FinalPosition[0] = s32(u32(wx + kBias) & 0x1FF);
+            fine(v, wx, fy);
+        } else {
             // (flat and without a texture, the black round the circle a place opens from: what ends at the DS screen's edge
             // goes on to the picture's)
             const s32 x = v.FinalPosition[0];
             const bool plain = ((g.TexParam >> 26) & 7) == 0 && g.ProjMatrix[11] == 0;
-            v.FinalPosition[0] = plain && x == 0 ? 0 : plain && x == 256 ? 256 + 2 * g_extra : (x + g_extra) & 0x1FF;
+            v.FinalPosition[0] = (x + g_extra) & 0x1FF;
+            fine(v, fx + g_extra, fy);
+            if (plain && x == 0) move_x(v, 0);
+            else if (plain && x == 256) move_x(v, 256 + 2 * g_extra);
         }
     }
-    v.FinalPosition[1] = s32((py + g.Viewport[3]) & 0xFF);
 
     s32 q;
     if (z <= w && z >= -w) {
@@ -536,9 +560,9 @@ void submit_polygon(GPU3D& g) {
         }
         if (left && right)
             for (int i = 0; i < n; i++) {
-                s32& x = vs[i]->FinalPosition[0];
-                if (x == g_extra) x = 0;
-                else if (x == 256 + g_extra) x = 256 + 2 * g_extra;
+                const s32 x = vs[i]->FinalPosition[0];
+                if (x == g_extra) move_x(*vs[i], 0);
+                else if (x == 256 + g_extra) move_x(*vs[i], 256 + 2 * g_extra);
             }
     }
 

@@ -2,7 +2,7 @@
 // a frame to its renderer (Renderer::Start3DRendering, VCOUNT 215): the polygons, already transformed, clipped and
 // sorted as melonDS's software rasteriser takes them, the rendering state, and the texture VRAM.
 //
-// Values as melonDS keeps them: positions in screen pixels (0-256, 0-192), depth (FinalZ) and w (FinalW) as 24-bit
+// Values as melonDS keeps them: positions in screen pixels (0-256, 0-192; wider in a wide picture), depth (FinalZ) and w (FinalW) as 24-bit
 // integers, vertex colours 9 bits a channel (0-511: the software renderer takes the top 6), texture coordinates
 // 12.4 fixed point.
 #pragma once
@@ -17,6 +17,7 @@ struct Vertex {
     uint32_t z, w;     // the polygon's FinalZ, FinalW for this vertex
     int32_t r, g, b;   // FinalColor
     int16_t s, t;      // TexCoords
+    uint8_t part_x, part_y;  // how far into its pixel it lies, in 256ths (gx.cpp's fine)
 };
 
 struct Polygon {

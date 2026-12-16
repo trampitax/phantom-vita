@@ -53,6 +53,9 @@ public:
     // pass it needs).
     enum : unsigned { kNoTextures = 1, kNoEdges = 2 };
     void set_options(unsigned options) { options_ = options; }
+    // Vertices where they really are, not at the DS's whole pixels (Vertex::part_x): for a picture finer than the DS's. Off, as
+    // melonDS draws. In the next picture drawn.
+    void set_fine(bool on) { fine_ = on; }
     // Whether a picture that has not changed is kept (the default) or drawn again all the same.
     void set_repeat(bool keep) { keep_ = keep; }
     // The next draw draws, whatever it is given.
@@ -103,6 +106,7 @@ private:
     Stats stats_;
     bool profile_ = false, keep_ = true;
     unsigned options_ = 0;
+    bool fine_ = false, drawn_fine_ = false;
 };
 
 }  // namespace gpu3d

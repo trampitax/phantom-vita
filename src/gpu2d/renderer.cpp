@@ -180,9 +180,14 @@ void record_3d(const melonDS::GPU3D& g, gpu3d::Frame& f) {
         q.degenerate = p->Degenerate;
         for (melonDS::u32 j = 0; j < p->NumVertices; j++) {
             const melonDS::Vertex* v = p->Vertices[j];
+            // (made by melonDS's own code, which keeps something else there: the middle of the pixel)
+            const auto part = [v](int c) {
+                const int32_t d = v->HiresPosition[c] - v->FinalPosition[c] * 256;
+                return uint8_t(d >= 0 && d < 256 ? d : 128);
+            };
             f.verts.push_back({v->FinalPosition[0], v->FinalPosition[1], uint32_t(p->FinalZ[j]), uint32_t(p->FinalW[j]),
                                v->FinalColor[0], v->FinalColor[1], v->FinalColor[2], v->TexCoords[0],
-                               v->TexCoords[1]});
+                               v->TexCoords[1], part(0), part(1)});
         }
         f.polys.push_back(q);
     }

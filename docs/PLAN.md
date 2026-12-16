@@ -772,6 +772,12 @@ panel, shown through `present::set_strips`, and takes its buttons and fingers fr
 wide pictures impossible, and the option then does nothing. The PC's `shots=N` shows the window too, with `finger x,y` in a script. Not
 yet run on the Vita.
 
+**A finer picture, 1: where the vertices are.** The DS puts every vertex at a whole pixel. At twice its resolution that would leave sharp
+edges that jump two pixels at a time. `gx.cpp` now keeps the place in 256ths as well (in melonDS's `Vertex::HiresPosition`, unused here), always
+within the DS's own pixel; it is recorded with the frame (`gpu3d::Vertex::part_x`, `part_y`) and used when `Renderer::set_fine` is on. It is
+off, and the picture then the same byte for byte. Over 2 million vertices 342 lay outside the DS's pixel, none by more than two
+256ths, and the parts are spread evenly.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

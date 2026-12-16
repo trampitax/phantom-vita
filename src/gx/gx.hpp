@@ -15,7 +15,8 @@
 // The state stays in melonDS's GPU3D, in its form, so either can run the next command (melonDS's own code still does
 // where it reads the state by itself, and for what upstream adds: widescreen, joined screens, the command hook).
 //
-// Not kept: Vertex::HiresPosition, which only melonDS's OpenGL renderers read (none is used here).
+// Vertex::HiresPosition, which only melonDS's OpenGL renderers read (none is used here), holds something of ours instead: the
+// place on the screen in 256ths of a pixel, where FinalPosition has it in whole ones (for a picture finer than the DS's).
 #pragma once
 
 #include <cstdint>

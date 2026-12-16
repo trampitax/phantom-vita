@@ -304,12 +304,13 @@ void Renderer::draw(const Frame& f) {
     const bool profile = profile_;  // (this call's only, drawn or not)
     profile_ = false;
     if (keep_ && f.recorded && f.tex_version && f.pal_version && f.recorded == drawn_ && f.tex_version == tex_version_ &&
-        f.pal_version == pal_version_ && options_ == drawn_options_) {
+        f.pal_version == pal_version_ && options_ == drawn_options_ && fine_ == drawn_fine_) {
         stats_.repeated++;
         return;
     }
     drawn_ = f.recorded;
     drawn_options_ = options_;
+    drawn_fine_ = fine_;
     auto t = std::chrono::steady_clock::now();
     auto lap = [&](uint64_t& us) {
         if (!profile) return;
@@ -404,7 +405,10 @@ void Renderer::draw(const Frame& f) {
         auto put = [&](const gpu3d::Vertex& v) {
             const float w = float(v.w ? v.w : 1);
             // (half a pixel on: GL takes a pixel at its centre, melonDS's rasteriser at its corner)
-            const float x = (float(v.x) + 0.5f) / (0.5f * float(width_)) - 1.0f, y = (float(v.y) + 0.5f) / 96.0f - 1.0f;
+            // (finer than the DS's: from where the vertex really is. That lies half a pixel further on than the DS's whole pixel, on the
+            // average, so both pictures lie over each other)
+            const float px = float(v.x) + (fine_ ? float(v.part_x) / 256.0f : 0.5f), py = float(v.y) + (fine_ ? float(v.part_y) / 256.0f : 0.5f);
+            const float x = px / (0.5f * float(width_)) - 1.0f, y = py / 96.0f - 1.0f;
             const float z = std::max(depth_of(v.z > margin ? v.z - margin : 0), 0.0f) * 2.0f - 1.0f;
             verts_.push_back({x * w, y * w, z * w, w, float(v.r), float(v.g), float(v.b), (float(v.s) + kTexelIn) * su,
                               (float(v.t) + kTexelIn) * sv, float(alpha), float(id)});
