@@ -17,6 +17,19 @@ Link can also be played with the stick and the buttons.
 
 Too many spin attacks in a row make Link dizzy: that is the game's own rule.
 
+## Blocks of stone and levers
+
+Walk up to one and press Circle: Link takes hold of it, and arrows appear.
+
+| Vita | What it does |
+|---|---|
+| Stick or D-pad, towards the block | Pushes it one step |
+| Stick or D-pad, away from it | Pulls it one step, or pulls the lever |
+| Circle kept held, with the stick | Goes on step after step |
+| Circle or Cross | Lets go |
+
+If you were still pushing the stick when Link took hold, let go of it first. Touching the arrows works too.
+
 ## Items (boomerang, bombs, bow...)
 
 Choose the item on the touch screen, as on the DS. Then:

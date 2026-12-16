@@ -701,7 +701,7 @@ Also `gx::write` made each command in two halves and read it back whole, which w
 `play-04` 3 to 5 % less a refresh. Only 56,246 of its 146,083 sound mixes had gone to the sound's thread: the rest were refused, for the DS's
 capture units (the game's echo, in the cave) or for high notes. The player also saw dark lines in the textures for seconds at a time.
 
-**Since then, not yet measured on the Vita:**
+**After it, measured in the fourth session below:**
 
 - *Every sound mix on its thread* (`src/spu/spu.cpp`). What the capture units write is kept and put in memory when the emulation takes the mix;
   what a mix may read was reckoned five times over, which refused the high notes. 100 % of the mixes on the PC, the sound the same byte for byte.
@@ -715,6 +715,15 @@ capture units (the game's echo, in the cave) or for high notes. The player also 
 
 The polygons of every picture and their times, the ARM7's and the sound's traces are the same as before over two walks with the player's save.
 `play-NN-result.txt` now also says how long the emulation waited for the sound.
+
+**The fourth session** (`play-06`, 297 s, no crash): Mountain Passage at a median of 59.6 refreshes a second (49.5 before), the slowest tenth of the
+seconds under 54.9; its second map 58.6, under 52.8. The emulation waited for the sound 0.09 ms a refresh, for the geometry 1566 times in all. The first
+seconds of a place (1 to 1.5 s) are still lost.
+
+**Blocks and levers by stick** (`Moves::in_hand`, `src/play/moves.cpp`). The number of what Link does is the second word of the object at `0x027E0FD0`: 6 a lever in
+hand, 7 a block in hand (its actor at `+0xE0` of the object at `0x027E0FD4`; none while a lever comes out), 8 pushing, 9 pulling. The game then looks only at its
+arrows, so the stick touches them: 33 pixels behind Link, 60 ahead of him. Tried on the PC with the player's save: a block pulled and pushed across and up and down,
+four steps on end with circle held, let go; a lever pulled.
 
 ## Faults seen on the Vita, and what ended them
 

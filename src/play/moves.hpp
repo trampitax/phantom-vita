@@ -5,6 +5,8 @@
 //   circle    with something over his head: thrown the way the stick points, else the way he faces, and well away from
 //             him (upstream's hook ignores it while he walks, and throws at his feet); walking up against something:
 //             lifted, opened or talked to, rather than a roll, or a walk to somebody farther away
+//   a block of stone or a lever in hand (circle): the stick does what the arrows on the touch screen do, along the way he
+//             faces; circle or cross lets go; circle kept held: he takes the block again after each step
 //   L or R    held, an item is ready, and is aimed with the right stick (upstream's item_aim.hpp): the other of the two
 //             uses it (held: draws the boomerang's path, let go: thrown); circle the same, cross cancels
 #pragma once
@@ -27,6 +29,20 @@ public:
     const ntr::AimHud& hud() const { return hud_; }
 
 private:
+    bool in_hand(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, bool message, int& x, int& y);
+
+    int hand_ = 0;                             // the game's number for what Link does, when it is one of those of in_hand
+    int hand_time_ = 0;                        // refreshes since then
+    bool hand_ready_ = false;                  // the stick's push is meant for the block, not left from walking up to it
+    bool hand_again_ = false;                  // circle held since he took it
+    int hand_let_go_ = 0;                      // refreshes left of the touch that lets go
+    int hand_wait_ = 0;                        // refreshes until he takes the block again
+    int hand_rest_ = 0;                        // after it: the stick waits to be let go, so many refreshes
+    float hand_stick_x_ = 0, hand_stick_y_ = 0;  // where the stick was when he took it
+    double free_x_ = 0, free_z_ = 0, free_turn_ = 0;  // Link and the camera when upstream's hook last saw them
+    double turning_ = 0;                       // his angle in the last refresh, and for how many it has been the same
+    int steady_ = 0;
+    int seen_x_ = -1, seen_y_ = -1;            // ... and where it saw him on the screen
     ntr::ItemAim aim_;
     ntr::AimHud hud_;
     bool aiming_ = false, blow_ = false;

@@ -73,13 +73,105 @@ Near near(ntr::Runtime& rt, float way_x, float way_y) {
     return found;
 }
 
+// What Link does (the game's number for it: the first words of the object at 0x027E0FD0).
+enum { kLever = 6, kBlock = 7, kPush = 8, kPull = 9 };
+int link_does(ntr::Runtime& rt) {
+    const uint32_t state = rt.peek32(0x027E0FD0);
+    return ram(state) ? int(rt.peek32(state + 4)) : -1;
+}
+
 }  // namespace
+
+// A block of stone or a lever in Link's hands. The game shows arrows to touch, beyond him and beyond the block, and does nothing
+// with the stick; a touch anywhere else lets go. After a step of the block he lets go by himself.
+// True: the touch at x, y, if it is not negative; the buttons and the stick are not for anything else.
+bool Moves::in_hand(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, bool message, int& x, int& y) {
+    constexpr int kTouch = 6, kEvery = 18;  // an arrow touched so long, and again after so long if nothing came of it
+    constexpr float kAway = 33, kDeep = 27;  // from Link to the arrow behind him; the block's size, on the screen
+    const int does = link_does(rt);
+    const bool in = !message && does >= kLever && does <= kPull;
+    const auto q12 = [&rt](uint32_t a) { return double(int32_t(rt.peek32(a))) / 4096; };
+    const double angle = double(rt.peek32(0x027E0FAC) & 0xFFFF) * (6.283185307179586 / 65536);
+    float stick_x = p.lx, stick_y = p.ly;
+    if (held & kDpad) {
+        stick_x = float(!!(held & ntr::KeyRight)) - float(!!(held & ntr::KeyLeft));
+        stick_y = float(!!(held & ntr::KeyDown)) - float(!!(held & ntr::KeyUp));
+    }
+    const bool pushed = std::hypot(stick_x, stick_y) > 0.5f;
+    x = y = -1;
+    // (while he holds a block the hook does not see him, and the camera stays)
+    int lx = 0, ly = 0;
+    const bool seen = ph::padhooks::link_on_screen(lx, ly);
+    if (seen && (!in || lx != seen_x_ || ly != seen_y_))
+        seen_x_ = lx, seen_y_ = ly, free_x_ = q12(0x027E0F94), free_z_ = q12(0x027E0F9C);
+    steady_ = angle == turning_ ? steady_ + 1 : 0, turning_ = angle;
+    if (!in) {
+        float face_x = 0, face_y = 1;
+        if (hand_) {
+            // (moved: taken again if circle has been held all along, once the hook has seen where he is now)
+            const bool moved = hand_ == kPush || hand_ == kPull;
+            hand_ = 0, hand_rest_ = 30;
+            hand_wait_ = moved && hand_again_ && !message ? 12 : 0;
+        } else if (steady_ > 4 && ph::padhooks::link_facing(face_x, face_y)) {  // (the hook sees him turn later)
+            free_turn_ = angle - std::atan2(face_x, face_y);
+        }
+        if (!(held & ntr::KeyA) || message) hand_wait_ = 0;
+        if (hand_wait_ > 0 && --hand_wait_ == 0 && seen) {
+            const double way = angle - free_turn_;
+            tap_x_ = std::clamp(int(std::lround(lx + std::sin(way) * kAhead)), 0, 255);
+            tap_y_ = std::clamp(int(std::lround(ly + std::cos(way) * kAhead)), 0, 191);
+            tap_left_ = kThrowTouch, wait_left_ = 0, act_ = true;
+        }
+        if (hand_rest_ > 0) hand_rest_ = pushed ? hand_rest_ - 1 : 0;
+        if (hand_rest_ > 0) p.lx = p.ly = 0, held &= ~kDpad;
+        return false;
+    }
+    if (does != hand_) {
+        if (!hand_) hand_stick_x_ = stick_x, hand_stick_y_ = stick_y, hand_ready_ = !pushed, hand_again_ = true;
+        hand_ = does, hand_time_ = 0;
+    }
+    hand_time_++, hand_wait_ = 0;
+    g_stroke = 0, tap_left_ = stand_left_ = wait_left_ = after_left_ = 0, against_ = false, pushing_ = 0;
+    const bool let_go = pressed & (ntr::KeyA | ntr::KeyB);
+    if (!(held & ntr::KeyA)) hand_again_ = false;
+    if (!pushed || hand_again_ || stick_x * hand_stick_x_ + stick_y * hand_stick_y_ < 0.25f) hand_ready_ = true;
+    p.lx = p.ly = 0;
+    held &= ~(kDpad | ntr::KeyA | ntr::KeyB), pressed &= ~(ntr::KeyA | ntr::KeyB);
+    // (a lever coming out is kBlock too, with no block in the object of Link, 0x027E0FD4)
+    const uint32_t link = rt.peek32(0x027E0FD4);
+    if (does > kBlock || !seen || (does == kBlock && !(ram(link) && rt.peek32(link + 0xE0)))) return true;
+    const double way = angle - free_turn_;
+    const float ahead_x = float(std::sin(way)), ahead_y = float(std::cos(way));
+    const float link_x = float(lx + (q12(0x027E0F94) - free_x_) * 29), link_y = float(ly + (q12(0x027E0F9C) - free_z_) * 26) - 3;
+    float to = 0;  // from Link, the way he faces
+    if (let_go) {
+        hand_time_ = 0, hand_let_go_ = kTouch;
+    } else if (pushed && hand_ready_ && hand_time_ > 9 && hand_time_ % kEvery < kTouch) {
+        const float along = (stick_x * ahead_x + stick_y * ahead_y) / std::hypot(stick_x, stick_y);
+        if (along < -0.7f) to = -kAway;
+        if (along > 0.7f && does == kBlock) to = kAway + kDeep;
+    }
+    if (hand_let_go_ > 0) {
+        // (beside him, where there is never an arrow)
+        hand_let_go_--;
+        x = std::clamp(int(link_x + 30 * ahead_y), 0, 255), y = std::clamp(int(link_y + 30 * ahead_x), 0, 191);
+    } else if (to != 0) {
+        x = std::clamp(int(std::lround(link_x + ahead_x * to)), 0, 255), y = std::clamp(int(std::lround(link_y + ahead_y * to)), 0, 191);
+    }
+    return true;
+}
 
 bool Moves::step(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, int& x, int& y) {
     const uint32_t control = rt.peek32(0x027E0FB8);  // gPlayerControl; +0x7C: Link moves this refresh
     const bool free = ram(control) && (rt.peek32(control + 0x7C) & 0xFF);
     const bool message = rt.peek32(0x027E0C6C) & 0xFF;
     blow_ = false;
+
+    if (in_hand(rt, p, held, pressed, message, x, y)) {
+        if (aim_.profile() != ntr::AimProfile::None) aim_.reset();
+        aiming_ = false, hud_ = {};
+        return x >= 0;
+    }
 
     // The item held ready.
     const uint32_t shoulders = held & kItemKeys;
