@@ -682,6 +682,21 @@ for each use of the right stick. Besides that, a refresh costs 1.3 ms more for e
 
 The screen's text is now the refreshes a second, as FPS (60: full speed).
 
+**The second session** (`play-04`, 605 s, no crash; median refreshes a second): Mercay's first map 53 (47.7 before the lid's fix), map 1 (the
+cave's outside) 55.6, map 10 59.8, map 19 55.5, Mountain Passage 49. Outside the cave the refresh that draws takes about 43 ms and the
+other two 7 each: 57 against the 50.2 of full speed.
+
+**The controls** (`src/play/moves.cpp`, `docs/CONTROLS.md`), from that session's complaint. The game looks at the buttons 20 times a second,
+and for the sword not at all during a stroke, so upstream's hooks lost most presses: a press is now kept 20 refreshes. A throw was
+ignored with the stick held, and went 30 pixels: the distance touched is the distance thrown, now 80. Barrels and pots are not in the game's list
+of actors, so what Link stands against is known by his not getting on. Seen on the PC with pictures (`PH_PLAY_SHOTS`), the sword with the
+player's own save. Not seen in the game: the items aimed by stick (upstream's `item_aim`), as that save has none.
+
+**The code's order** (`tools/order_ld.py`, `tools/play_order.txt`; not yet measured on the Vita). Of 29 MB of code, a refresh outside the cave
+runs 1684 functions (1.9 MB), which lay all over it. They are now first and together (90 % within 1.8 MB), then those of a walk and of a session. The
+list was taken on the desktop by a breakpoint on every function. Building the game with each function apart took 50 minutes; a new order is only a link.
+Also `gx::write` made each command in two halves and read it back whole, which waits for both. To compare with `play-04`: outside the cave, map 1, 17.7 ms a refresh.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

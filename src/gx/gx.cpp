@@ -1364,9 +1364,7 @@ void run_instant(GPU3D& g) {
 
 INLINE void write_instant(GPU3D& g, u32 cmd, u32 val) {
     Entry e;
-    e._contents = 0;
-    e.Command = u8(cmd);
-    e.Param = val;
+    e._contents = u64(u8(cmd)) << 32 | val;  // (Param, then Command: in two writes, the whole read back would wait for both)
     if (!shade.valid || (!g.FlushRequest && !g.CmdPIPE.IsEmpty())) run_instant(g);
     if (g.FlushRequest) return g.CmdFIFOWrite(e);
     feed(g, e);

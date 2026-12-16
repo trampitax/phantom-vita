@@ -70,6 +70,12 @@ target_include_directories(ph_game PRIVATE src/arm9)
 target_include_directories(ph_game PRIVATE ${PH_GENERATED_DIR} ${NTR_ENGINE_DIR}/runtime/include)
 target_compile_definitions(ph_game PRIVATE NTR_GAME_MODULE=1)
 target_compile_options(ph_game PRIVATE -w -ffreestanding -fno-stack-protector ${PH_GAME_OPT})
+if(VITA)
+  # Each function apart, for the linker to put those the game plays with together (tools/order_ld.py, below).
+  target_compile_options(ph_game PRIVATE -ffunction-sections)
+  target_compile_options(ntr_runtime PRIVATE -ffunction-sections)
+  target_compile_options(melonds_core PRIVATE -ffunction-sections)
+endif()
 
 # ---- the game's hooks (hooks.txt), upstream's own files ----
 set(PH_HD_FONT_SRC ${CMAKE_CURRENT_BINARY_DIR}/hd_font_data.cpp)
@@ -186,6 +192,19 @@ if(VITA)
               pthread_cond_broadcast pthread_cond_destroy)
     target_link_options(ph_bench PRIVATE "-Wl,-u,${sym}")
   endforeach()
+  # The functions the game plays with, together.
+  option(PH_ORDER "Put the functions of tools/play_order.txt together in the Vita's program" ON)
+  target_compile_options(ph_bench PRIVATE -ffunction-sections)
+  if(PH_ORDER)
+    set(PH_LD ${CMAKE_CURRENT_BINARY_DIR}/ph_order.ld)
+    add_custom_command(OUTPUT ${PH_LD}
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/order_ld.py ${CMAKE_LINKER} ${CMAKE_CURRENT_SOURCE_DIR}/tools/play_order.txt ${PH_LD}
+      DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/order_ld.py ${CMAKE_CURRENT_SOURCE_DIR}/tools/play_order.txt VERBATIM)
+    add_custom_target(ph_order DEPENDS ${PH_LD})
+    add_dependencies(ph_bench ph_order)
+    set_target_properties(ph_bench PROPERTIES LINK_DEPENDS ${PH_LD})
+    target_link_options(ph_bench PRIVATE "-Wl,-T,${PH_LD}")
+  endif()
   # As eidos-vita (vitasdk/vita-toolchain issue 303): room for the SCE tables after a large code segment.
   target_link_options(ph_bench PRIVATE "-Wl,--defsym=__sce_headroom=0x10000")
   # The largest memory budget an application can ask for (about 365 MiB), as eidos-vita.
