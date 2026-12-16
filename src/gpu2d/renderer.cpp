@@ -38,6 +38,7 @@ bool g_data_ready = false; // g_data[g_data_back] holds the frame being finished
 struct Capture {
     uint32_t now = 0, shown = 0;
     int bank = -1;  // where the last frame's went
+    int in_a_row = 0, holds = 0;  // two_screens
     void look(const melonDS::GPU& gpu) {
         // (bank C as engine B's BGs, or D as its sprites: BG 3 and the sprites, and no other layer)
         shown = bank >= 2 && (gpu.VRAMCNT[bank] & 0x87) == 0x84 && !(gpu.GPU2D_B.DispCnt & 0x0700) &&
@@ -46,6 +47,8 @@ struct Capture {
         const uint32_t cnt = gpu.CaptureCnt;
         now = gpu.CaptureEnable && ((cnt >> 20) & 3) == 3 && ((cnt >> 29) & 3) == 0 && !(cnt & (1u << 24));
         bank = now ? int((cnt >> 16) & 3) : -1;
+        in_a_row = now ? in_a_row + 1 : 0;
+        holds = in_a_row >= 3 ? 30 : holds ? holds - 1 : 0;
     }
 } g_capture;
 
@@ -483,6 +486,7 @@ private:
 
 void set_mode(Mode mode) { g_mode = mode; }
 void set_sink(const Sink& sink) { g_sink = sink; }
+bool two_screens() { return g_capture.holds > 0; }
 Stats stats() { return g_stats; }
 const FrameLines* last_frame() { return g_have_last ? &g_frames[g_back ^ 1] : nullptr; }
 const FrameData* last_data() { return g_have_data ? &g_data[g_data_back ^ 1] : nullptr; }

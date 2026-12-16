@@ -53,13 +53,16 @@ You can also hold L or R and touch or draw on the screen with a finger.
 A finger on the DS's bottom screen is the stylus: menus, the map and its notes, answers in a conversation, puzzles and
 the ship are played this way. A finger always comes before the buttons.
 
+With the game over the whole display, the map in the corner lets touches through: they reach the game under it. When a
+scene plays on both of the DS's screens (the title, the shop), the two are shown side by side until it ends.
+
 ## The right stick, with no item held ready
 
 | Direction | What it does |
 |---|---|
 | Up | Blows or shouts into the microphone, while held |
 | Down | Closes the DS, while held (a puzzle asks for it) |
-| Right | The next screen layout: bottom screen large, both the same, top screen large |
+| Right | The next screen layout: the game over the whole display with the map in its corner, bottom screen large, both the same, top screen large |
 | Left | Marks this moment in the log as slow (for testing) |
 
 ## Start and Select

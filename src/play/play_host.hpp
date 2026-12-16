@@ -6,6 +6,7 @@
 //   touch               the stylus, on the bottom screen
 //   Start, Select       the DS's                             Start + Select, two seconds: leave, with the report
 //   right stick         up: blow into the microphone; down: the DS closed while held;
+//                       (the display filled by the bottom screen at first, the map over it)
 //                       right: the next screen layout; left: mark this moment in the log as slow
 //
 // Link's moves are upstream's hooks in the game (ph_pad_hooks.hpp), and moves.hpp: the game itself is stylus only.
@@ -64,6 +65,7 @@ private:
     bool marks_shown_ = false;
     Pacer pacer_;
     int layout_;
+    int shown_ = layout_;  // the one on the display: kTwoScreens in its place, at times
     bool failed_ = false, quit_ = false;
     uint64_t frames_ = 0;
     uint32_t held_ = 0;

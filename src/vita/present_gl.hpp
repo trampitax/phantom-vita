@@ -41,7 +41,12 @@ bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty);
 
 // Where the DS's screens go, before start or while running: at sizes that are not whole multiples, each DS pixel with
 // its edges blended over one of the display's, no more. (The bench's: both at 1x.) With set_compose.
-void set_screens(const play::Rect& top, const play::Rect& bottom);
+// The top one is drawn over the bottom one, as opaque as top_opacity says (1: entirely).
+void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity = 1);
+
+// Parts of the panel drawn over the screens too, where they are in it, half transparent: text with no room beside them.
+constexpr int kMostStrips = 4;
+void set_strips(const play::Rect* strips, int count);
 
 // Marks drawn over the bottom screen from the next picture on (play::Mark), copied. With set_screens.
 void set_marks(const play::Mark* marks, int count);

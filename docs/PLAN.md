@@ -725,6 +725,18 @@ hand, 7 a block in hand (its actor at `+0xE0` of the object at `0x027E0FD4`; non
 arrows, so the stick touches them: 33 pixels behind Link, 60 ahead of him. Tried on the PC with the player's save: a block pulled and pushed across and up and down,
 four steps on end with circle held, let go; a lever pulled.
 
+**The fifth session** (`play-07`, 546 s, no crash; very likely the build before the intro's fix). Median refreshes a second: Mountain Passage 59.5 and 59.2,
+Mercay's map 3 59.8, map 17, the shop, 48.4. In the shop's own scene, and on the title, the game draws in every refresh, not in one of
+three: it has 3D on both screens, captured (see "The intro flickered black" below), and each refresh takes 20 to 22 ms. Entering a place still stops the
+game for 1.4 to 3.9 s. The save of that session (`play-07-azee.sav`) starts in front of the shop.
+
+**The whole display** (`src/play/pad.hpp`, `kLayout`). The first layout is now the bottom screen over all 960x544, stretched (a third wider
+than it should be, until the 3D is drawn wide), and the top one, the map, over its upper right corner at 60 % opacity. The text
+(the refreshes a second) lies over the picture too, as strips of the panel. While the game has 3D on both screens
+(`gpu2d::two_screens`) both are shown at the same size in its place: in the shop the words are on the top one. On the PC, from the log's
+`# screens` lines: both through the title, the whole display once in the game, both again in the shop's scene. Not yet run on the Vita.
+Next: the real wide picture, by upstream's way (PH-PORT.md, "Widescreen test").
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

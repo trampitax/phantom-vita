@@ -53,6 +53,10 @@ struct Stats {
 };
 Stats stats();
 
+// Whether the game now shows 3D on both screens (FrameData::captured), as of the last frame; the emulation's thread. It holds for
+// half a second after the last such frame.
+bool two_screens();
+
 // The last whole frame's records (valid until the next frame ends), or null before the first one.
 const FrameLines* last_frame();
 

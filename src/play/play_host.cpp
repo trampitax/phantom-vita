@@ -11,6 +11,7 @@
 #include "gx.hpp"
 #include "ph_pad_hooks.hpp"
 #include "ph_warp.hpp"
+#include "renderer.hpp"
 #include "ui.hpp"
 
 #ifdef __vita__
@@ -87,7 +88,14 @@ bool PlayHost::on_frame(const ntr::Frame& f) {
 }
 
 void PlayHost::input() {
-    Pad p = o_.pad ? o_.pad(frames_) : pad_read(layout_);
+    const int at = kLayout[layout_].over && gpu2d::two_screens() ? kTwoScreens : layout_;
+    if (at != shown_) {
+        shown_ = at, ui::play_layout(at);
+        char buf[60];
+        std::snprintf(buf, sizeof buf, "# screens %d at %.1f s\n", at, (last_ - start_) / 1000);
+        keeper_.log(buf);
+    }
+    Pad p = o_.pad ? o_.pad(frames_) : pad_read(shown_);
     uint32_t held = p.buttons;
     uint32_t pressed = held & ~held_;
     held_ = held;
@@ -110,7 +118,6 @@ void PlayHost::input() {
     if (way != right_) {
         if (way == 2) {
             layout_ = (layout_ + 1) % kLayouts;
-            ui::play_layout(layout_);
         }
         if (way == 4) mark();
         if (way == 1 || way == 2 || way == 3) {

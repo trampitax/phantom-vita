@@ -28,6 +28,9 @@ constexpr int kDsX = 40, kDsTopY = 64, kDsBottomY = 64 + 192 + 16;
 // set_screens, under a lock: top, bottom
 pthread_mutex_t g_rects_mutex = PTHREAD_MUTEX_INITIALIZER;
 play::Rect g_rects[2] = {{kDsX, kDsTopY, kDsW, kDsH}, {kDsX, kDsBottomY, kDsW, kDsH}};
+float g_top_opacity = 1;
+play::Rect g_strips[kMostStrips];  // set_strips
+int g_strip_count = 0;
 play::Mark g_marks[play::kMostMarks];
 int g_mark_count = 0;
 bool g_scaled = false;  // (set before start: the shader that blends)
@@ -135,8 +138,8 @@ struct Direct {
     unsigned stride = 0;
 };
 Direct g_dir_panel, g_dir_top, g_dir_bottom;
-GLuint g_prog_rgba = 0, g_prog_bgra = 0, g_prog_scaled = 0;
-GLint g_scaled_rows = -1, g_scaled_by = -1;
+GLuint g_prog_rgba = 0, g_prog_bgra = 0, g_prog_scaled = 0, g_prog_faded = 0;
+GLint g_scaled_rows = -1, g_scaled_by = -1, g_scaled_opacity = -1, g_faded_opacity = -1;
 
 // Cg, compiled on the console (vitaGL with libshacccg.suprx, as DSVita needs too). vitaGL takes Cg only as
 // GL_CG_*_SHADER_EXT: as GL_*_SHADER it is GLSL for its translator, compiled when the program links, and Cg there
@@ -156,15 +159,20 @@ const char* kFragmentBgra =
     "    return float4(tex2D(tex, vUv).bgr, 1.0);\n"
     "}\n";
 
+const char* kFragmentFaded =
+    "float4 main(float2 vUv : TEXCOORD0, uniform sampler2D tex, uniform float u_opacity) : COLOR {\n"
+    "    return float4(tex2D(tex, vUv).rgb, u_opacity);\n"
+    "}\n";
+
 // The composition's 256x384 picture larger: a texel stays flat, and only the display's pixel that an edge crosses blends the
 // two. `rows`: the screen's first and last texel centres (the other screen's are next to them).
 const char* kFragmentScaled =
-    "float4 main(float2 vUv : TEXCOORD0, uniform sampler2D tex, uniform float2 u_rows, uniform float2 u_by) : COLOR {\n"
+    "float4 main(float2 vUv : TEXCOORD0, uniform sampler2D tex, uniform float2 u_rows, uniform float2 u_by, uniform float u_opacity) : COLOR {\n"
     "    float2 t = vUv * float2(256.0, 384.0);\n"
     "    float2 edge = floor(t + 0.5);\n"
     "    t = edge + clamp((t - edge) * u_by, -0.5, 0.5);\n"
     "    t.y = clamp(t.y, u_rows.x, u_rows.y);\n"
-    "    return float4(tex2D(tex, t / float2(256.0, 384.0)).rgb, 1.0);\n"
+    "    return float4(tex2D(tex, t / float2(256.0, 384.0)).rgb, u_opacity);\n"
     "}\n";
 
 GLuint shader(GLenum type, const char* src) {
@@ -237,12 +245,13 @@ void put(const Direct& d, const uint32_t* src, int w, int h) {
     for (int y = 0; y < h; y++) std::memcpy(d.data + size_t(y) * d.stride, src + size_t(y) * w, size_t(w) * 4);
 }
 
-// A textured rectangle, in screen pixels: the texture's rows v_top (at the top) to v_bottom.
-void quad(GLuint prog, GLuint tex, int x, int y, int w, int h, float v_top = 0.0f, float v_bottom = 1.0f) {
+// A textured rectangle, in screen pixels: the texture's rows v_top (at the top) to v_bottom, columns u_left to u_right.
+void quad(GLuint prog, GLuint tex, int x, int y, int w, int h, float v_top = 0.0f, float v_bottom = 1.0f,
+          float u_left = 0.0f, float u_right = 1.0f) {
     const float x0 = 2.0f * x / kW - 1.0f, x1 = 2.0f * (x + w) / kW - 1.0f;
     const float y0 = 1.0f - 2.0f * y / kH, y1 = 1.0f - 2.0f * (y + h) / kH;
     const float pos[8] = {x0, y0, x1, y0, x0, y1, x1, y1};
-    const float uv[8] = {0, v_top, 1, v_top, 0, v_bottom, 1, v_bottom};
+    const float uv[8] = {u_left, v_top, u_right, v_top, u_left, v_bottom, u_right, v_bottom};
     glUseProgram(prog);
     glBindTexture(GL_TEXTURE_2D, tex);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, pos);
@@ -259,10 +268,30 @@ void draw_marks() {
     const play::Rect r = g_rects[1];
     pthread_mutex_unlock(&g_rects_mutex);
     for (int i = 0; i < n; i++) {
-        const float by = float(r.w) / kDsW, side = marks[i].size * by;
-        quad(g_prog_rgba, g_tex_mark[marks[i].bright], int(r.x + (marks[i].x + 0.5f) * by - side / 2),
-             int(r.y + (marks[i].y + 0.5f) * by - side / 2), int(side + 0.5f), int(side + 0.5f));
+        const float by_x = float(r.w) / kDsW, by_y = float(r.h) / kDsH, side = marks[i].size * by_y;
+        quad(g_prog_rgba, g_tex_mark[marks[i].bright], int(r.x + (marks[i].x + 0.5f) * by_x - side / 2),
+             int(r.y + (marks[i].y + 0.5f) * by_y - side / 2), int(side + 0.5f), int(side + 0.5f));
     }
+}
+
+// The panel's parts over the screens (set_strips).
+void draw_strips() {
+    play::Rect strips[kMostStrips];
+    pthread_mutex_lock(&g_rects_mutex);
+    const int n = g_strip_count;
+    std::copy(g_strips, g_strips + n, strips);
+    pthread_mutex_unlock(&g_rects_mutex);
+    if (!n || !g_prog_faded) return;
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(g_prog_faded);
+    glUniform1f(g_faded_opacity, 0.7f);
+    for (int i = 0; i < n; i++) {
+        const play::Rect& r = strips[i];
+        quad(g_prog_faded, g_tex_panel, r.x, r.y, r.w, r.h, float(r.y) / kH, float(r.y + r.h) / kH, float(r.x) / kW,
+             float(r.x + r.w) / kW);
+    }
+    glDisable(GL_BLEND);
 }
 
 uint64_t now_us() { return sceKernelGetProcessTimeWide(); }
@@ -290,10 +319,13 @@ bool init_gl() {
     g_prog_bgra = program(vs, kFragmentBgra);
     if (!g_prog_rgba || !g_prog_bgra) return false;
     if (g_scaled && g_compose) {
+        g_prog_faded = program(vs, kFragmentFaded);
+        if (g_prog_faded) g_faded_opacity = glGetUniformLocation(g_prog_faded, "u_opacity");
         g_prog_scaled = program(vs, kFragmentScaled);
         if (g_prog_scaled) {
             g_scaled_rows = glGetUniformLocation(g_prog_scaled, "u_rows");
             g_scaled_by = glGetUniformLocation(g_prog_scaled, "u_by");
+            g_scaled_opacity = glGetUniformLocation(g_prog_scaled, "u_opacity");
         } else {
             std::fprintf(stderr, "present: the scaled picture's shader failed: nearest pixels instead\n");
         }
@@ -438,12 +470,14 @@ int thread_main(SceSize, void*) {
         quad(g_prog_rgba, g_tex_panel, 0, 0, kW, kH);
         if (have_frame && g_compose) {
             // the composition's rows: engine A's lines 0-191, B's 192-383 (GL's way up: row 0 at v = 0)
-            for (int screen = 0; screen < 2; screen++) {
+            // (the bottom screen first: the top one may lie over it)
+            for (int screen = 1; screen >= 0; screen--) {
                 const int e = screen == 0 ? g_top_engine : 1 - g_top_engine;
                 float v0 = e * 0.5f, v1 = e * 0.5f + 0.5f;
                 if (g_flip) v0 = 1.0f - v0, v1 = 1.0f - v1;
                 pthread_mutex_lock(&g_rects_mutex);
                 const play::Rect r = g_rects[screen];
+                const float opacity = screen == 0 ? g_top_opacity : 1.0f;
                 pthread_mutex_unlock(&g_rects_mutex);
                 GLuint prog = g_prog_rgba;
                 if (g_prog_scaled) {
@@ -452,13 +486,21 @@ int thread_main(SceSize, void*) {
                     const float low = (v0 < v1 ? v0 : v1) * 2 * kDsH;
                     glUniform2f(g_scaled_rows, low + 0.5f, low + kDsH - 0.5f);
                     glUniform2f(g_scaled_by, float(r.w) / kDsW, float(r.h) / kDsH);
+                    glUniform1f(g_scaled_opacity, opacity);
                     glBindTexture(GL_TEXTURE_2D, g_composer.texture());
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                 }
+                const bool blend = opacity < 1 && g_prog_scaled;
+                if (blend) {
+                    glEnable(GL_BLEND);
+                    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                }
                 quad(prog, g_composer.texture(), r.x, r.y, r.w, r.h, v0, v1);
+                if (blend) glDisable(GL_BLEND);
             }
             draw_marks();
+            draw_strips();
         } else if (have_frame) {
             quad(g_prog_bgra, g_tex_top, kDsX, kDsTopY, kDsW, kDsH);
             quad(g_prog_bgra, g_tex_bottom, kDsX, kDsBottomY, kDsW, kDsH);
@@ -507,11 +549,19 @@ void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool 
     gpu2d::set_gpu_3d(gpu3d);
 }
 
-void set_screens(const play::Rect& top, const play::Rect& bottom) {
+void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity) {
     pthread_mutex_lock(&g_rects_mutex);
     g_rects[0] = top, g_rects[1] = bottom;
+    g_top_opacity = top_opacity;
     pthread_mutex_unlock(&g_rects_mutex);
     g_scaled = true;
+}
+
+void set_strips(const play::Rect* strips, int count) {
+    pthread_mutex_lock(&g_rects_mutex);
+    g_strip_count = std::min(count, kMostStrips);
+    std::copy(strips, strips + g_strip_count, g_strips);
+    pthread_mutex_unlock(&g_rects_mutex);
 }
 
 void set_marks(const play::Mark* marks, int count) {

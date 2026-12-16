@@ -6,6 +6,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -137,7 +138,14 @@ void play_draw() {
     const bool wide = r.w > r.h;
     for (int i = 0; i < 4; i++)
         text(wide ? r.x + (i % 2) * 480 : r.x, r.y + (wide ? i / 2 : i) * 28, i == 0 ? 2 : 1, i == 0 ? kText : kDim, play_lines[i]);
-    if (!wide) {
+    // (over the picture: no more of it than the words)
+    play::Rect strips[4];
+    int n = 0;
+    for (int i = 0; i < 4 && play::kLayout[play_at].over; i++)
+        if (const int letters = int(std::strlen(play_lines[i])))
+            strips[n++] = {r.x - 4, r.y + i * 28 - 4, std::min(letters * (i == 0 ? 16 : 8) + 8, kW - r.x + 4), i == 0 ? 24 : 16};
+    present::set_strips(strips, n);
+    if (!wide && !play::kLayout[play_at].over) {
         static const char* const kHelp[] = {"right stick", "  up     blow / shout", "  down   close the DS", "  right  other layout",
                                             "  left   mark as slow", "hold L: item, R uses", "start + select, 2 s:", "  leave"};
         for (int i = 0; i < 8; i++) text(r.x, r.y + 200 + i * 14, 1, kBar, kHelp[i]);
@@ -154,7 +162,7 @@ void play_init(int layout) {
     if (!fb) return;
     fill(0, 0, kW, kH, kBg);
     play_draw();
-    present::set_screens(play::kLayout[layout].top, play::kLayout[layout].bottom);
+    present::set_screens(play::kLayout[layout].top, play::kLayout[layout].bottom, play::kLayout[layout].top_opacity);
     gpu = present::start(fb, &dirty);
     if (!gpu) {
         if (init_framebuffer()) fill(0, 0, kW, kH, kBg), text(40, 40, 2, kAccent, "vitaGL did not start: see the log");
@@ -167,7 +175,7 @@ void play_layout(int layout) {
     play_at = layout;
     fill(0, 0, kW, kH, kBg);
     play_draw();
-    present::set_screens(play::kLayout[layout].top, play::kLayout[layout].bottom);
+    present::set_screens(play::kLayout[layout].top, play::kLayout[layout].bottom, play::kLayout[layout].top_opacity);
 }
 
 void play_marks(const play::Mark* marks, int count) { present::set_marks(marks, count); }
