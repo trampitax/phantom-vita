@@ -18,6 +18,7 @@ struct Settings {
     bool wide = true;      // that layout wide; else the DS's picture stretched
     bool fine = true;      // the 3D at twice the DS's size, where that is worth it (kLayout's `large`)
     bool fps = true;
+    int aim = 4;           // how fast a stick moves an item's aim, 1 to kAimSteps
 
     bool operator==(const Settings&) const = default;
 
@@ -28,6 +29,9 @@ struct Settings {
 
 constexpr Rect kWindow = {200, 16, 504, 512};
 constexpr int kSlots = 3;  // of save states
+constexpr int kAimSteps = 10;
+// Settings::aim as DS pixels a refresh, the stick all the way.
+inline float aim_speed(int aim) { return 0.6f * float(aim); }
 
 // What is shown of it, for the display's side to draw.
 struct MenuView {

@@ -170,6 +170,7 @@ void PlayHost::input() {
         gpu2d::wide_layout(wide, message);
     }
     const gpu2d::Hud* const hud = gpu2d::wide_hud();
+    moves_.set_aim_speed(aim_speed(menu_.now().aim));
     moves_.set_wide(hud ? 256.0f / (256 + 2 * gpu2d::kWideExtra) : 1.0f);
     // (a finger's place comes as if the 256 pixels went over the whole display)
     if (p.touching && hud)

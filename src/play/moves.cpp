@@ -202,7 +202,9 @@ bool Moves::step(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, in
         }
         raw.lt = (held & ntr::KeyY) ? 1.0f : 0.0f;
         raw.a_held = held & ntr::KeyA, raw.b_pressed = pressed & ntr::KeyB;
-        const ntr::AimOut out = aim_.step(ctx, raw, ntr::AimTuning{});
+        ntr::AimTuning tune;
+        tune.trace_speed = tune.reticle_speed = aim_speed_;
+        const ntr::AimOut out = aim_.step(ctx, raw, tune);
         hud_ = out.hud, blow_ = out.blow;
         if (out.suppress_move) p.lx = p.ly = 0, held &= ~kDpad;
         constexpr uint32_t kTaken = ntr::KeyA | ntr::KeyB | ntr::KeyY;

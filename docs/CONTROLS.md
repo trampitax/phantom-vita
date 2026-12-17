@@ -109,6 +109,7 @@ While the game is paused (Start), and in its title and file menus, there is an *
 | Picture | Wide (you see more to the sides) or stretched (the DS's picture) |
 | Resolution | x1 (the DS's) or x2: the 3D drawn with twice the pixels each way. The title, the shop and other scenes across both screens stay at x1, and so do the layouts with the game small |
 | FPS counter | Shows or hides it |
+| Aim speed | How fast the sticks move an item's aim and draw the boomerang's path: Left and Right, or touch the bar's ends |
 | Save state | Keeps the game exactly as it is, in one of three slots. Left and Right choose the slot, Circle saves |
 | Load state | Goes back to what a slot holds. Also from the title and file menus |
 
