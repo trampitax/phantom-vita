@@ -96,6 +96,7 @@ private:
     Program programs_[2][3][2];
     unsigned id_programs_[2] = {};     // [textured]
     unsigned final_programs_[2] = {};  // [edge marking]
+    unsigned inside_program_ = 0;      // edge marking away from the picture's edge (0: the other does)
     struct Targets {
         unsigned fbo = 0, color = 0, depth = 0;
         unsigned id = 0, id_fbo = 0, id_depth = 0;  // the opaque pixels' polygon IDs and depths (edge marking)

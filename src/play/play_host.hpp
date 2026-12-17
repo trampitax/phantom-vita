@@ -85,7 +85,7 @@ private:
     float emu_sum_ = 0, emu_max_ = 0, three_max_ = 0;
     int in_second_ = 0;
     uint64_t polygons_ = 0;
-    unsigned marks_ = 0, slow_seconds_ = 0, seconds_ = 0, shown_before_ = 0;
+    unsigned marks_ = 0, slow_seconds_ = 0, seconds_ = 0, shown_before_ = 0, missed_before_ = 0;
     struct Place {
         int course, map;
         unsigned seconds, slow;

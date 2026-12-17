@@ -91,6 +91,7 @@ vec4 id_pixel(float id, float depth) {
 // coverage (0x10) and blends it with the pixel under it, 17 parts to 15 (the colour only if that pixel has alpha):
 // here, with the further neighbour (EDGES 2 only). Out goes the pixel in melonDS's colour buffer's format (r, g, b 6
 // bits, alpha 5 bits, as bytes), as the 2D composition reads it.
+// INSIDE: not for the pixels along the picture's edge, whose neighbours are all in it.
 // (No branches: written with them, the console's compiler gave up with "fatal internal error", run 25.2. Conditions
 // are 0 or 1, through step().)
 inline constexpr const char* kFinalBody = R"(
@@ -103,10 +104,6 @@ uniform float u_aa;
 
 vec4 id_at(vec2 uv) { return floor(TEX2D(u_id, uv) * 255.0 + 0.5); }
 float depth_of(vec4 i) { return i.y * 65536.0 + i.z * 256.0 + i.w; }
-float edge_to(vec4 n, float id, float z) {
-    float nid = n.x - 64.0 * step(63.5, n.x);
-    return step(0.5, abs(nid - id)) * step(z + 0.5, depth_of(n));
-}
 #endif
 
 // uv: the pixel; lr, ud: its neighbours (left and right; the line before and after); pix: how far it is, in pixels, from
@@ -117,18 +114,26 @@ vec4 final_pixel(vec2 uv, vec4 lr, vec4 ud, vec4 pix) {
     float a = floor(p.w * 31.0 + 0.5);
 #if EDGES
     vec4 me = id_at(uv);
+#if INSIDE
+    vec4 n0 = id_at(lr.xy), n1 = id_at(lr.zw), n2 = id_at(ud.xy), n3 = id_at(ud.zw);
+#else
     vec4 n0 = MIX(id_at(lr.xy), u_clear, step(pix.x, 1.0));
     vec4 n1 = MIX(id_at(lr.zw), u_clear, step(pix.z, 1.0));
     vec4 n2 = MIX(id_at(ud.xy), u_clear, step(pix.y, 1.0));
     vec4 n3 = MIX(id_at(ud.zw), u_clear, step(pix.w, 1.0));
+#endif
     float id = max(me.x - 64.0, 0.0);
     float z = depth_of(me);
-    float e0 = edge_to(n0, id, z), e1 = edge_to(n1, id, z), e2 = edge_to(n2, id, z), e3 = edge_to(n3, id, z);
-    float marked = step(63.5, me.x) * max(max(e0, e1), max(e2, e3));
+    // (the four neighbours at once: another ID, and further away)
+    vec4 nid = vec4(n0.x, n1.x, n2.x, n3.x);
+    nid = nid - 64.0 * step(vec4(63.5, 63.5, 63.5, 63.5), nid);
+    vec4 nz = vec4(n0.y, n1.y, n2.y, n3.y) * 65536.0 + vec4(n0.z, n1.z, n2.z, n3.z) * 256.0 + vec4(n0.w, n1.w, n2.w, n3.w);
+    vec4 e = step(vec4(0.5, 0.5, 0.5, 0.5), abs(nid - id)) * step(vec4(z, z, z, z) + 0.5, nz);
+    float marked = step(63.5, me.x) * max(max(e.x, e.y), max(e.z, e.w));
     vec3 ec = u_edge[I(floor(id / 8.0))];
     float ea = a;
 #if EDGES == 2
-    vec2 under = MIX(MIX(MIX(MIX(uv, ud.zw, e3), ud.xy, e2), lr.zw, e1), lr.xy, e0);
+    vec2 under = MIX(MIX(MIX(MIX(uv, ud.zw, e.w), ud.xy, e.z), lr.zw, e.y), lr.xy, e.x);
     vec4 b = TEX2D(u_color, under);
     float ba = floor(b.w * 31.0 + 0.5);
     vec3 half_c = floor((ec * 17.0 + floor(b.xyz * 255.0 + 0.5) * 15.0) / 32.0);

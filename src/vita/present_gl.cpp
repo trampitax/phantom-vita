@@ -15,6 +15,7 @@
 
 #include "compose.hpp"
 #include "render3d.hpp"
+#include "same.hpp"
 #include "renderer.hpp"
 #include "shader_cache.hpp"
 
@@ -69,6 +70,11 @@ struct ByScale {
     uint64_t drawn = 0, textures_us = 0, polygons_us = 0, ids_us = 0, final_us = 0;
 };
 ByScale g_by_scale[2];
+gpu2d::Same g_same;  // what is shown; a frame that is it again is neither composed nor shown
+uint32_t g_repeats = 0;
+std::atomic<uint32_t> g_lost{0};  // the game's 3D pictures that came and went unseen
+uint64_t g_last_3d = 0;
+std::atomic<bool> g_look_changed{true};  // set_screens, set_strips, set_marks
 int g_last_scale = 0;  // the last pass's picture, 0 if it had no new one
 int g_profile_every = 0, g_check_every = 0;    // set_gpu3d_tests
 bool g_repeat = true;
@@ -315,8 +321,9 @@ bool init_gl() {
     // (Its result is no success flag: it is true only when the size asked for is beyond the display's, false at
     // 960x544. Taken for a failure, it left vitaGL's start-up logo spinning: run 17.)
     std::fprintf(stderr, "present: starting vitaGL\n");
-    // (more video memory with the 3D on the GPU: its textures, up to 8 MiB, and the BGs' pictures, up to 12; run 25 left 72 MiB of it unused)
-    vglInitWithCustomSizes(0, kW, kH, 8 * 1024 * 1024, (g_gpu3d ? 56 : 24) * 1024 * 1024, 1024 * 1024, 0, SCE_GXM_MULTISAMPLE_NONE);
+    // (more video memory with the 3D on the GPU: its textures, some 8 MiB, the BGs' pictures, up to 12, and at twice the DS's size some 11 of
+    // pictures to draw into: of 56, play-10 had 4.4 left. Of the console's, 38.9 were then in nobody's use: 24 of those.)
+    vglInitWithCustomSizes(0, kW, kH, 8 * 1024 * 1024, (g_gpu3d ? 80 : 24) * 1024 * 1024, 1024 * 1024, 0, SCE_GXM_MULTISAMPLE_NONE);
     std::fprintf(stderr, "present: vitaGL started\n");
     const GLuint vs = shader(GL_VERTEX_SHADER, kVertex);
     g_prog_rgba = program(vs, kFragmentRgba);
@@ -427,13 +434,28 @@ int thread_main(SceSize, void*) {
         // (Written while it drew, they showed a band of another picture now and then: run 17, a blue band on the
         // bottom screen.)
         const uint64_t tw = now_us();
-        const bool new_frame = g_middle.load() & kFresh;
+        bool new_frame = g_middle.load() & kFresh;
         const bool new_panel = g_panel_dirty->exchange(false);
+        const bool new_look = g_look_changed.exchange(false);
+        if (new_frame && g_compose) {
+            g_read = g_middle.exchange(g_read) & 3;
+            if (g_composer_ok && g_gpu3d && g_repeat && g_dumps_left <= 0) {
+                if (!g_no_fine && g_scale_wanted.load() != g_r3d.scale()) g_same.forget();
+                const gpu3d::Frame& f = g_frames3d[g_read];
+                if (g_same.next(*g_data[g_read], f.recorded, f.tex_version, f.pal_version)) {
+                    g_repeats++;
+                    new_frame = false;
+                } else {
+                    if (g_last_3d && f.recorded > g_last_3d + 1) g_lost += uint32_t(f.recorded - g_last_3d - 1);
+                    g_last_3d = f.recorded;
+                }
+            }
+            if (!new_frame && !new_panel && !new_look) continue;  // (the display holds it)
+        }
         if (new_frame || new_panel) glFinish();
         const uint64_t t0 = now_us();
         if (g_last_scale && (new_frame || new_panel)) g_by_scale[g_last_scale - 1].wait_us += t0 - tw, g_last_scale = 0;
         if (new_frame && g_compose) {
-            g_read = g_middle.exchange(g_read) & 3;
             const gpu2d::FrameData& d = *g_data[g_read];
             if (g_composer_ok) {
                 unsigned tex3d = 0;
@@ -612,6 +634,8 @@ void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool 
 
 void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity, bool wide, int scale) {
     g_scale_wanted = scale;
+    g_look_changed = true;
+    sceKernelSignalSema(g_ready, 1);
     pthread_mutex_lock(&g_rects_mutex);
     g_rects[0] = top, g_rects[1] = bottom;
     g_top_opacity = top_opacity, g_wide_bottom = wide;
@@ -620,12 +644,14 @@ void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opac
 }
 
 unsigned shown() { return g_presents; }
+unsigned lost() { return g_lost; }
 
 void set_strips(const Strip* strips, int count) {
     pthread_mutex_lock(&g_rects_mutex);
     g_strip_count = std::min(count, kMostStrips);
     std::copy(strips, strips + g_strip_count, g_strips);
     pthread_mutex_unlock(&g_rects_mutex);
+    g_look_changed = true;
 }
 
 void set_marks(const play::Mark* marks, int count) {
@@ -633,6 +659,7 @@ void set_marks(const play::Mark* marks, int count) {
     g_mark_count = count < play::kMostMarks ? count : play::kMostMarks;
     for (int i = 0; i < g_mark_count; i++) g_marks[i] = marks[i];
     pthread_mutex_unlock(&g_rects_mutex);
+    g_look_changed = true;
 }
 
 void set_gpu3d_tests(int profile, bool repeat, int check) {
@@ -696,11 +723,12 @@ std::string report() {
         const gpu2d::FastComposer::Stats& fs = g_composer.fast_stats();
         const double ff = fs.frames ? double(fs.frames) : 1.0;
         std::snprintf(buf, sizeof buf,
+                      "display: %u frames the one shown again: nothing done; %u of the game's 3D pictures never shown\n"
                       "display: %llu frames composed the fast way, %llu the first; per fast frame: the CPU's layers "
-                      "%.2f ms, %.0f rectangles in %.0f draws; BGs drawn %llu times, sprites %llu\n",
-                      static_cast<unsigned long long>(fs.frames),
+                      "%.2f ms, %.0f rectangles (%.0f of them light) in %.0f draws; BGs drawn %llu times, sprites %llu\n",
+                      g_repeats, unsigned(g_lost.load()), static_cast<unsigned long long>(fs.frames),
                       static_cast<unsigned long long>(g_composer.slow_frames()), fs.layers_us / ff / 1000.0,
-                      fs.rectangles / ff, fs.draws / ff, static_cast<unsigned long long>(fs.bgs_drawn),
+                      fs.rectangles / ff, fs.light / ff, fs.draws / ff, static_cast<unsigned long long>(fs.bgs_drawn),
                       static_cast<unsigned long long>(fs.sprites_drawn));
         r += buf;
     }

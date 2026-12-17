@@ -809,6 +809,22 @@ Whether the Vita's GPU ever did the same is not known. The comparison with melon
 memory left), the report's line for each size, and the pictures shown a second in the same place at x1 and x2. If x2 is too slow: x1.5, or
 the outlines' pass made lighter.
 
+**A finer picture, 7: the first run at x2 (play-10), and what it led to.** The same walk through Mercay at both sizes: the game's speed the same, 41
+pictures shown a second at x1, 22 at x2; the GPU some 27 and 48 ms a picture, most of it in the full-screen passes (at x2 the 3D's final
+pass 10.9 ms, the 2D's composition 23.4), the polygons 4. Video memory down to 4.4 MiB. Since then:
+
+- A frame that is the one before again in all that shows (`gpu2d::Same`) is neither composed nor shown. The game makes a picture every third
+  refresh: in the village 200 frames of 300 are such. The GPU has the 50 ms for each new one. (An empty 3D picture after another no longer
+  counts as new: the menus.)
+- The 3D's picture is read by the merge itself, not copied into BG 0's first; a BG with nothing on any line shown gets no picture.
+- Lines where a BG's picture or the sprites have nothing are known (`Picture::blank`), and where one layer at most is left, most of the
+  village's picture, a lighter shader merges (`ONE`).
+- Edge marking away from the picture's edge has a program without the edge's tests (`INSIDE`).
+- vitaGL's video memory 80 MiB, not 56.
+- To see it: the log's `shown` counts new pictures, 20 a second being all the game makes, and `missed` its 3D pictures never shown.
+
+On the PC the pictures are the same byte for byte at both sizes. Not yet run on the Vita.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

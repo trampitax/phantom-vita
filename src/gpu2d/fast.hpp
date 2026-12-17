@@ -18,7 +18,7 @@ public:
     // extra: the pictures that many pixels wider on each side (wide.hpp), and tex3d with them.
     bool init(bool flip, int extra, const std::string& dump_prefix, std::string& error, std::string& notes);
     void shutdown();
-    bool ready() const { return merge_ != 0; }
+    bool ready() const { return merges_[0].program != 0; }
 
     // Whether this frame uses nothing it leaves to the first way: the OBJ window, BG mosaic, the VRAM and FIFO display
     // modes.
@@ -48,7 +48,7 @@ public:
     void copy(const Strip* strips, int count, unsigned fbo, int width, int height);
 
     struct Stats {
-        uint64_t frames = 0, bgs_drawn = 0, sprites_drawn = 0, rectangles = 0, draws = 0;
+        uint64_t frames = 0, bgs_drawn = 0, sprites_drawn = 0, rectangles = 0, draws = 0, light = 0;  // (light: rectangles with the lighter shader)
         uint64_t layers_us = 0;  // the CPU drawing BGs and sprites (and their uploads)
     };
     const Stats& stats() const { return stats_; }
@@ -60,20 +60,27 @@ private:
         uint32_t vram = 0, ext = 0, rows = 0;  // the versions it was drawn from, the palette rows it used
         uint8_t palette[512];
         uint64_t used = 0;  // the frame it was last wanted
+        std::vector<uint8_t> blank;  // by line: nothing on it
     };
     struct Vertex {
         float x, y, u, v;
     };
-    unsigned picture(const FrameData& d, const BgSource& s);
+    const Picture& picture(const FrameData& d, const BgSource& s);
     void sprites(const FrameData& d);
     void backgrounds(const FrameData& d, unsigned tex3d);
     void merge(const FrameData& d, unsigned fbo);
 
     int extra_ = 0, width_ = 256, scale_ = 1;
     unsigned fine_ = 0, fine_fbo_ = 0;  // BG 0's picture, whichever engine's, where it is finer: the 3D is BG 0
-    unsigned copy_ = 0, clip_ = 0, merge_ = 0;
-    int u_on_ = -1, u_ord_ = -1, u_t1_ = -1, u_t2_ = -1, u_is3d_ = -1, u_obj_ = -1, u_back_ = -1, u_backt_ = -1,
-        u_fx_ = -1, u_ev_ = -1, u_master_ = -1;
+    unsigned copy_ = 0, clip_ = 0;
+    struct Merge {  // the merge's programs: for every layer; where one at most can show
+        unsigned program = 0;
+        int u_tall = -1, u_on = -1, u_ord = -1, u_t1 = -1, u_t2 = -1, u_is3d = -1, u_obj = -1, u_back = -1, u_backt = -1, u_fx = -1, u_ev = -1,
+            u_master = -1;
+    } merges_[2];
+    // Of each engine's lines: no BG picture (by BG), no sprite has anything on it.
+    bool blank_[2][4][192] = {}, no_sprites_[2][192] = {};
+    unsigned direct_ = 0;  // the 3D's own picture, read by the merge as engine A's BG 0: not scrolled
     unsigned bg_[4] = {}, bg_fbo_[4] = {};
     unsigned obj_ = 0, out3d_ = 0;
     std::vector<Picture> pictures_;

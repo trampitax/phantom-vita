@@ -8,6 +8,7 @@
 #include "gl_headless.hpp"
 #include "pad.hpp"
 #include "renderer.hpp"
+#include "same.hpp"
 #include "ui.hpp"
 
 namespace desktop {
@@ -27,8 +28,13 @@ void shot(const gpu2d::FrameData& d, const gpu3d::Frame& f, const std::string& p
     if (state < 0) return;
     const int scale = ui::look_menu.fine ? 2 : 1;
     if (!r3d.set_scale(scale) || !composer.set_scale(scale)) std::fprintf(stderr, "shots: no scale %d\n", scale);
-    r3d.draw(f);
-    composer.compose(d, r3d.texture());
+    static gpu2d::Same same;
+    static int last_scale = 0;
+    if (scale != last_scale) same.forget(), last_scale = scale;
+    if (!same.next(d, f.recorded, f.tex_version, f.pal_version)) {
+        r3d.draw(f);
+        composer.compose(d, r3d.texture());
+    }
     if (++n % static_cast<unsigned long>(every)) return;
     std::vector<uint32_t> px;
     composer.read(px);

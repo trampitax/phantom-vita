@@ -197,8 +197,8 @@ bool Renderer::init(bool flip, int extra) {
     }
     // the final pass, without edge marking and with; should the compiler refuse that, simpler, or not at all (a picture
     // without outlines, rather than none)
-    auto final_program = [&](const char* name, const char* edges) {
-        return program(Pass::Final, name, flip_define + "#define EDGES " + edges + "\n", dump_prefix_, error_, notes_);
+    auto final_program = [&](const char* name, const char* edges, int inside = 0) {
+        return program(Pass::Final, name, flip_define + "#define EDGES " + edges + "\n#define INSIDE " + std::to_string(inside) + "\n", dump_prefix_, error_, notes_);
     };
     final_programs_[0] = final_program("final", "0");
     if (!final_programs_[0]) return false;
@@ -209,6 +209,9 @@ bool Renderer::init(bool flip, int extra) {
         if (!final_programs_[1]) notes_ += "gpu3d: program final-edges-simple failed: no edge marking\n";
         error_.clear();
         while (glGetError() != GL_NO_ERROR) {}  // (what the refused programs left: not the set-up's)
+    } else if (!(inside_program_ = final_program("final-edges-inside", "2", 1))) {
+        error_.clear();
+        while (glGetError() != GL_NO_ERROR) {}
     }
 
     return make(1);
@@ -279,6 +282,8 @@ void Renderer::shutdown() {
         if (p) glDeleteProgram(p);
         p = 0;
     }
+    if (inside_program_) glDeleteProgram(inside_program_);
+    inside_program_ = 0;
     scale_ = 1;
 }
 
@@ -585,28 +590,44 @@ void Renderer::draw(const Frame& f) {
 
     // the final pass: edge marking, and the picture in the colour buffer's format
     glBindFramebuffer(GL_FRAMEBUFFER, to.final_fbo);
-    const GLuint final_program = final_programs_[edges];
-    glUseProgram(final_program);
-    // (an outline one pixel of the picture's thick, in a finer one thinner than the DS's: as thick as that it ate Link's ears and boots)
-    glUniform2f(glGetUniformLocation(final_program, "u_size"), float(width()), float(height()));
-    if (edges) {
-        float edge[8 * 3];
-        colors(f.edge, 8, edge);
-        glUniform3fv(glGetUniformLocation(final_program, "u_edge"), 8, edge);
-        glUniform4f(glGetUniformLocation(final_program, "u_clear"), clear_texel[0], clear_texel[1], clear_texel[2],
-                    clear_texel[3]);
-        const GLint aa = glGetUniformLocation(final_program, "u_aa");  // (only where it is blended)
-        if (aa >= 0) glUniform1f(aa, (dispcnt & (1 << 4)) ? 1.0f : 0.0f);
-    }
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, to.color);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, to.id);
     glActiveTexture(GL_TEXTURE0);
-    static const float tri[] = {-1, -1, 3, -1, -1, 3};
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, tri);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    auto finish = [&](GLuint final_program, const float* at, int count) {
+        glUseProgram(final_program);
+        // (an outline one pixel of the picture's thick, in a finer one thinner than the DS's: as thick as that it ate Link's ears and boots)
+        glUniform2f(glGetUniformLocation(final_program, "u_size"), float(width()), float(height()));
+        if (edges) {
+            float edge[8 * 3];
+            colors(f.edge, 8, edge);
+            glUniform3fv(glGetUniformLocation(final_program, "u_edge"), 8, edge);
+            const GLint clear = glGetUniformLocation(final_program, "u_clear");
+            if (clear >= 0) glUniform4f(clear, clear_texel[0], clear_texel[1], clear_texel[2], clear_texel[3]);
+            const GLint aa = glGetUniformLocation(final_program, "u_aa");  // (only where it is blended)
+            if (aa >= 0) glUniform1f(aa, (dispcnt & (1 << 4)) ? 1.0f : 0.0f);
+        }
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, at);
+        glDrawArrays(GL_TRIANGLES, 0, count);
+    };
+    if (edges && inside_program_) {
+        // all but the pixels along the picture's edge; then those, a strip on each side
+        const float x = 1.0f - 2.0f / float(width()), y = 1.0f - 2.0f / float(height());
+        static float inside[12], around[48];  // (held till the GPU has drawn)
+        auto quad = [](float* to, float x0, float y0, float x1, float y1) {
+            const float q[12] = {x0, y0, x1, y0, x0, y1, x1, y0, x1, y1, x0, y1};
+            std::copy(q, q + 12, to);
+        };
+        quad(inside, -x, -y, x, y);
+        quad(around, -1, -1, 1, -y), quad(around + 12, -1, y, 1, 1), quad(around + 24, -1, -y, -x, y), quad(around + 36, x, -y, 1, y);
+        finish(inside_program_, inside, 6);
+        finish(final_programs_[1], around, 24);
+    } else {
+        static const float tri[] = {-1, -1, 3, -1, -1, 3};
+        finish(final_programs_[edges], tri, 3);
+    }
     glDisableVertexAttribArray(0);
     lap(stats_.final_us);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);

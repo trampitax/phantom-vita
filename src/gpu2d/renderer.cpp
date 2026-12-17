@@ -317,7 +317,9 @@ public:
             // melonDS knows, and where that could be out of date, the 3D switched off, the counts differ).
             const melonDS::GPU3D& g = GPU.GPU3D;
             const gpu3d::Frame& have = g_3d_recorded;
-            if (g.RenderFrameIdentical && have.recorded && have.polys.size() == g.RenderNumPolygons &&
+            // (and one with nothing in it is the one before if that was empty too: the menus)
+            const bool empty = !g.RenderNumPolygons && have.polys.empty();
+            if ((g.RenderFrameIdentical || empty) && have.recorded && have.polys.size() == g.RenderNumPolygons &&
                 have.dispcnt == g.RenderDispCnt && have.clear_attr1 == g.RenderClearAttr1 &&
                 have.clear_attr2 == g.RenderClearAttr2) {
                 g_stats.same_3d++;

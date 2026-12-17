@@ -46,8 +46,9 @@ bool start(const uint32_t* panel, std::atomic<bool>* panel_dirty);
 // wide one (FrameData::wide) is shown whole; else the DS's 256 pixels of it. scale: the 3D, and engine A's picture with it,
 // so many times finer than the DS's (1, 2), from the next picture on; at 1 if there is no room.
 void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity = 1, bool wide = false, int scale = 1);
-// How many pictures it has shown.
+// How many pictures it has shown, each a new one; and how many of the game's 3D pictures it was too late for.
 unsigned shown();
+unsigned lost();
 
 // Parts of the panel drawn over the screens too, where they are in it: text with no room beside them, our own window.
 struct Strip {
