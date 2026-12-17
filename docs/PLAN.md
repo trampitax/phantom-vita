@@ -858,7 +858,7 @@ against a village's 4.65. What it has more of, and what was done:
 Taking one needs 24 + ~32 MB for a moment and loading one 24 + ~52: asked of the heap first (256 MB now, 240 before), and refused if there is no room.
 The game writes nothing when it saves and nothing changed, so after loading a state its "Save complete" does not always mean the card has it.
 Which file is played: the byte at 0x027E0D6A. On the PC: saved, loaded in the same session, from the title with another save, and saved in the
-game after it. Not yet run on the Vita.
+game after it. On the Vita (play-15): one saved and loaded twice, 118 to 123 MB in use and room to spare; it loads on the PC.
 
 **The ship's controls** (`src/play/sea.cpp`, docs/CONTROLS.md). The buttons touch the game's own for the player; which there are, and whether the
 engine is at Go, is read off the bottom screen's sprites. The camera is the game's: a stylus held away from the middle sets how fast it turns
