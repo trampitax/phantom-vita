@@ -1,9 +1,11 @@
 // What the player chooses of ours, not the game's (the map, the screens), kept on the card; and the window to change it in, over the game
-// while it is paused (Start) and in its main menu: a button in a corner, or Select, opens it.
+// while it is paused (Start) and in its main menu: a button in a corner, or Select, opens it. The save states are asked for there too.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
+#include <utility>
 
 #include "pad.hpp"
 
@@ -24,7 +26,8 @@ struct Settings {
     bool save(const std::string& path) const;
 };
 
-constexpr Rect kWindow = {200, 34, 504, 428};  // (clear of every layout's text)
+constexpr Rect kWindow = {200, 16, 504, 512};
+constexpr int kSlots = 3;  // of save states
 
 // What is shown of it, for the display's side to draw.
 struct MenuView {
@@ -32,6 +35,13 @@ struct MenuView {
     int row = 0;
     Settings now;
     bool fine = false;  // the 3D is to be at twice the DS's size now: chosen, and no scene across both screens
+    int slot = 0;       // the save state chosen
+    bool can_save = false;  // in the game, not in its menus
+    bool sure = false;      // the row chosen asks whether it is meant
+    std::array<std::string, kSlots> slots;  // what each holds (empty: nothing)
+    std::string played;                     // how long
+
+    bool operator==(const MenuView&) const = default;
 };
 // Into a 960x544 picture (0xAABBGGRR): the button at its place for the layout, the window.
 Rect menu_button(int layout);
@@ -49,17 +59,24 @@ public:
     const Settings& now() const { return view_.now; }
     void set_layout(int layout) { view_.now.layout = layout; }
     void set_fine(bool on) { view_.fine = on; }
+    void set_slots(std::array<std::string, kSlots> s) { view_.slots = std::move(s); }
+    void set_played(std::string s) { view_.played = std::move(s); }
+    void set_can_save(bool on) { view_.can_save = on; }
+    // What was asked of the save states, once: nothing (0), to save (1) or to load (2) the slot chosen.
+    int take_asked() { return std::exchange(asked_, 0); }
+    int slot() const { return view_.slot; }
     bool open() const { return view_.open; }
 
 private:
     void change(int row, int by);
+    void press(int row);
     void close();
 
     MenuView view_;
     std::string path_;
     bool finger_ = false, ours_ = false;  // a finger was down; it is the window's
     uint32_t held_ = 0, taken_ = 0;       // the buttons last time; those kept from the game until let go
-    int stick_ = 0;
+    int stick_ = 0, asked_ = 0;
 };
 
 }  // namespace play

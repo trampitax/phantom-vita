@@ -109,11 +109,29 @@ While the game is paused (Start), and in its title and file menus, there is an *
 | Picture | Wide (you see more to the sides) or stretched (the DS's picture) |
 | Resolution | x1 (the DS's) or x2: the 3D drawn with twice the pixels each way. The title, the shop and other scenes across both screens stay at x1, and so do the layouts with the game small |
 | FPS counter | Shows or hides it |
+| Save state | Keeps the game exactly as it is, in one of three slots. Left and Right choose the slot, Circle saves |
+| Load state | Goes back to what a slot holds. Also from the title and file menus |
+
+The bottom of the window says what the slot holds, and how long this file has been played.
 
 Up and Down choose, Left, Right and Circle change, Cross closes. By touch: the arrows, or the row itself; outside the window closes it.
 The game gets none of it. The choices are kept for the next time.
 
 With the map hidden you also miss what the game shows on the DS's top screen now and then. Bring it back if you seem to be missing something.
+
+## Save states
+
+- They come on top of the game's own saving, which works as always. Loading one needs Circle twice, and so does saving over another.
+- The game comes back paused, as it was: **Continue** goes on.
+- A state holds the game's own save as it was then. Loading one does not touch your save file; the game's next save does, and the file from before
+  is kept as `azee.sav.before-state`. If nothing changed since that save, the game says "Save complete" and writes nothing, so the file stays as it was.
+- They are `ux0:data/phantom-vita/play/slot-1.state` to `slot-3.state` (about 5 MB each), each with its line in a `.txt`.
+
+## Time played
+
+Each of the game's two files has its own, counted from the first version that has it. Pauses do not count, and loading a state does not take
+time back. It is kept in `ux0:data/phantom-vita/play/time.txt`, in seconds, and can be changed there with the game closed (a file begun anew goes on
+with the time of the one before).
 
 ## Not there yet
 

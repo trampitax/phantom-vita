@@ -1,7 +1,8 @@
-// What play leaves on the card: the game's save and the log, written by a thread of its own, as the card may take tens of
+// What play leaves on the card: the game's save, the save states, the time played and the log, written by a thread of its own, as the card may take tens of
 // milliseconds over a write.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -25,6 +26,18 @@ public:
     void hurry();  // a save not copied yet, now: the memory is about to go
     void log(const std::string& text);
     unsigned saves() const;
+
+    // The save states: slot-N.state beside the save, and in slot-N.txt a line to tell them by.
+    void state(int slot, std::vector<uint8_t> data, const std::string& what);
+    std::vector<uint8_t> load_state(int slot) const;
+    std::string state_line(int slot) const;  // empty: none there
+    int state_written();  // once: 1 it is on the card, -1 it could not be; else 0
+    // A state was loaded, and its save with it: the file of now is kept, once the game writes the next, as .before-state.
+    void state_loaded();
+
+    // Seconds played of each of the game's two files (time.txt).
+    std::array<double, 2> load_time() const;
+    void time(const std::array<double, 2>& seconds);
 
 private:
     struct Shared;

@@ -852,7 +852,13 @@ against a village's 4.65. What it has more of, and what was done:
   a channel's control are answered when the answer is certain (`src/spu`). The sound is the same byte by byte in two sea runs and one of the temple.
 - The waves, worked out in overlay 15 (`fn_ov015_02129838`, 160 us a refresh on the PC): as they were. Its mesh's inner loop
   (`fn_ov015_0212a700`, ~1200 vertices) in native code could give 1 to 2 ms a picture on the Vita.
-- Not yet run on the Vita.
+- On the Vita (play-14): the sea at 80% (median of the seconds; 74% before), Cannon Island 92% (90%), the Isle of Ember 91 to 93%.
+
+**Save states** (`play/keeper.cpp`, `PlayHost::states`). The engine's (upstream's savestate.cpp): 5 MB each; one made on the Vita should load on the PC (to be seen).
+Taking one needs 24 + ~32 MB for a moment and loading one 24 + ~52: asked of the heap first (256 MB now, 240 before), and refused if there is no room.
+The game writes nothing when it saves and nothing changed, so after loading a state its "Save complete" does not always mean the card has it.
+Which file is played: the byte at 0x027E0D6A. On the PC: saved, loaded in the same session, from the title with another save, and saved in the
+game after it. Not yet run on the Vita.
 
 **The ship's controls** (`src/play/sea.cpp`, docs/CONTROLS.md). The buttons touch the game's own for the player; which there are, and whether the
 engine is at Go, is read off the bottom screen's sprites. The camera is the game's: a stylus held away from the middle sets how fast it turns

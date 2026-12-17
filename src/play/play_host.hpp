@@ -5,7 +5,7 @@
 //   L or R held         the item ready: the right stick aims it, the other of L and R (or circle) uses it, cross cancels
 //   touch               the stylus, on the bottom screen
 //   Start, Select       the DS's                             Start + Select, two seconds: leave, with the report
-//   Select, paused or in the main menu (or the button then in the corner): our own options (settings.hpp)
+//   Select, paused or in the main menu (or the button then in the corner): our own options (settings.hpp), the save states
 //   right stick         up: blow into the microphone; down: the DS closed while held;
 //                       (the display filled by the bottom screen at first, the map over it)
 //                       right: the next screen layout; left: mark this moment in the log as slow
@@ -51,6 +51,7 @@ public:
     bool on_frame(const ntr::Frame& f) override;
     void on_audio(const int16_t* samples, size_t frames) override;
     void on_save(const uint8_t* data, size_t size) override { keeper_.saving(data, size); }
+    void on_state_saved(std::vector<uint8_t> state) override;
     void on_state_loaded(bool ok, const std::string& error) override;
 
     bool ok() const { return frames_ > 0 && !failed_; }
@@ -62,6 +63,10 @@ private:
     void measure(double now, float emu_ms);
     void second(double now);
     void mark();
+    void states();
+    void time(double ms);
+    void show_slots();
+    std::string played() const;
 
     Options o_;
     Keeper& keeper_;
@@ -76,6 +81,11 @@ private:
     bool main_menu_ = false;
     int course_ = -1;  // where the game is: -1 none
     int shown_ = o_.settings.layout;  // the one on the display: kTwoScreens in its place, at times
+    int saving_ = -1;        // the slot a save state is being taken for
+    bool loading_ = false;   // one of the slots', not the one to begin from
+    std::array<double, 2> played_{};  // seconds, of the game's two files
+    double unsaved_ = 0;     // of them, those not on the card yet
+    int file_ = -1;          // the one played now (-1: none)
     bool failed_ = false, quit_ = false;
     uint64_t frames_ = 0;
     uint32_t held_ = 0;

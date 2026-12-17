@@ -102,7 +102,7 @@
 #include "sound_vita.hpp"
 // The C heap and the main thread's stack (as eidos-vita sizes them, within ATTRIBUTE2=12's budget).
 extern "C" {
-unsigned int _newlib_heap_size_user = 240u * 1024u * 1024u;
+unsigned int _newlib_heap_size_user = 256u * 1024u * 1024u;
 unsigned int sceUserMainThreadStackSize = 4u * 1024u * 1024u;
 }
 #endif

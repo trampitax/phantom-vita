@@ -5,8 +5,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <string>
 #include <thread>
+
+#include <malloc.h>
 
 #include "gx.hpp"
 #include "ph_pad_hooks.hpp"
@@ -17,6 +20,7 @@
 
 #ifdef __vita__
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/rtc.h>
 
 #include "present_gl.hpp"
 #include "sound_vita.hpp"
@@ -41,6 +45,43 @@ void wait_ms(double ms) {
 
 constexpr double kFull = 59.8261;
 
+// "17/12 14:05", the console's clock.
+std::string clock_text() {
+    char buf[24];
+#ifdef __vita__
+    SceDateTime t{};
+    sceRtcGetCurrentClockLocalTime(&t);
+    std::snprintf(buf, sizeof buf, "%02d/%02d %02d:%02d", t.day, t.month, t.hour, t.minute);
+#else
+    const std::time_t now = std::time(nullptr);
+    std::strftime(buf, sizeof buf, "%d/%m %H:%M", std::localtime(&now));
+#endif
+    return buf;
+}
+
+std::string time_text(double seconds) {
+    const unsigned s = unsigned(seconds);
+    char buf[24];
+    std::snprintf(buf, sizeof buf, "%u:%02u:%02u", s / 3600, s / 60 % 60, s % 60);
+    return buf;
+}
+
+// Whether the heap has these all at once (in MiB). A save state takes and loads with large blocks, and without room the program would end.
+bool room(std::initializer_list<int> blocks) {
+    std::vector<void*> got;
+    bool ok = true;
+    for (int mb : blocks) got.push_back(std::malloc(size_t(mb) << 20)), ok = ok && got.back();
+    for (void* p : got) std::free(p);
+#ifdef __GLIBC__
+    const auto m = mallinfo2();
+#else
+    const auto m = mallinfo();
+#endif
+    std::fprintf(stderr, "play: heap: %u MiB in use, %u free in it: %s for a save state\n", unsigned(m.uordblks) >> 20, unsigned(m.fordblks) >> 20,
+                 ok ? "room" : "NO ROOM");
+    return ok;
+}
+
 }  // namespace
 
 bool PlayHost::on_frame(const ntr::Frame& f) {
@@ -51,12 +92,15 @@ bool PlayHost::on_frame(const ntr::Frame& f) {
         ph::padhooks::set_active(true);
         ui::status("");  // (the start's last words)
         ui::play_look(shown_, menu_.view());
+        played_ = keeper_.load_time();
+        show_slots();
         if (!o_.state.empty()) rt_->request_load_state(std::move(o_.state));
     }
     frames_++;
     if (frames_ % 15 == 0) ui::keep_awake();
     // (a console that slept comes back after a long time: not the game's)
     if (now - last_ > 3000) pacer_.restart(), second_start_ = now, in_second_ = 0, emu_sum_ = emu_max_ = three_max_ = 0;
+    time(now - last_);
     last_ = now;
     measure(now, float(f.emu_ms));
     if (keeper_.frame()) ui::play_text(3, "saved");
@@ -80,7 +124,8 @@ bool PlayHost::on_frame(const ntr::Frame& f) {
     }
 #endif
     input();
-    if (quit_ || failed_ || (o_.frames && frames_ >= o_.frames)) return keeper_.hurry(), false;
+    states();
+    if (quit_ || failed_ || (o_.frames && frames_ >= o_.frames)) return keeper_.time(played_), keeper_.hurry(), false;
     if (o_.pace) {
         const double w = pacer_.next(now_ms());
         waited_ += w;
@@ -99,6 +144,8 @@ void PlayHost::input() {
         constexpr int kTitle = 53;
         if (course_ >= 0) main_menu_ = course_ == kTitle;
     }
+    menu_.set_can_save(course_ >= 0 && !main_menu_);
+    if (!menu_.open()) menu_.set_played(played());
     bool look = menu_.step(gpu2d::paused() || main_menu_, shown_, p);
     const int chosen = menu_.now().layout;
     const int at = kLayout[chosen].over && gpu2d::two_screens() ? kTwoScreens : chosen;
@@ -270,8 +317,69 @@ void PlayHost::on_audio([[maybe_unused]] const int16_t* samples, [[maybe_unused]
 #endif
 }
 
+// The time of the file in play, while the game runs.
+void PlayHost::time(double ms) {
+    if (main_menu_) file_ = -1;
+    else if (course_ >= 0) file_ = (rt_->peek32(0x027E0D68) >> 16 & 0xFF) == 1;  // (gone again while a place loads)
+    if (file_ < 0 || ms > 3000 || gpu2d::paused()) return;
+    played_[size_t(file_)] += ms / 1000, unsaved_ += ms / 1000;
+    if (unsaved_ >= 30) unsaved_ = 0, keeper_.time(played_);
+}
+
+std::string PlayHost::played() const {
+    if (file_ < 0) return {};
+    return (o_.spanish ? "Jugado (partida " : "Played (file ") + std::to_string(file_ + 1) + "): " + time_text(played_[size_t(file_)]);
+}
+
+void PlayHost::show_slots() {
+    std::array<std::string, kSlots> s;
+    for (int i = 0; i < kSlots; i++) s[size_t(i)] = keeper_.state_line(i);
+    menu_.set_slots(std::move(s));
+}
+
+// What was asked for in our window.
+void PlayHost::states() {
+    const bool es = o_.spanish;
+    if (const int done = keeper_.state_written()) {
+        show_slots();
+        ui::play_text(3, done > 0 ? (es ? "estado guardado" : "state saved") : (es ? "el estado NO se pudo guardar" : "the state was NOT saved"));
+    }
+    const int asked = menu_.take_asked();
+    if (!asked || saving_ >= 0 || loading_) return;
+    const char* const full = es ? "no hay memoria para el estado" : "no memory for the state";
+    if (asked == 1) {
+        if (!room({24, 16, 8, 8})) return ui::play_text(3, full);
+        saving_ = menu_.slot();
+        rt_->request_save_state();
+        ui::play_text(3, es ? "guardando el estado..." : "saving the state...");
+        return;
+    }
+    std::vector<uint8_t> state = keeper_.load_state(menu_.slot());
+    if (state.empty()) return ui::play_text(3, es ? "el estado no se pudo leer" : "the state could not be read");
+    if (!room({24, 34, 18})) return ui::play_text(3, full);
+    keeper_.hurry();  // (a save of the game's, before the state's takes its place)
+    loading_ = true;
+    rt_->request_load_state(std::move(state));
+}
+
+void PlayHost::on_state_saved(std::vector<uint8_t> state) {
+    const int slot = std::exchange(saving_, -1);
+    if (slot < 0) return;
+    if (state.empty()) return ui::play_text(3, o_.spanish ? "el estado NO se pudo guardar" : "the state was NOT saved");
+    const char* const place = ph::warp::course_label(course_);
+    keeper_.state(slot, std::move(state), std::string(place ? place : "?") + ", " + clock_text() + ", " + time_text(file_ < 0 ? 0 : played_[size_t(file_)]));
+}
+
 void PlayHost::on_state_loaded(bool ok, const std::string& error) {
-    failed_ = !ok;
+    if (std::exchange(loading_, false)) {
+        if (ok) keeper_.state_loaded();
+        const bool es = o_.spanish;
+        ui::play_text(3, ok ? (es ? "estado cargado" : "state loaded") : (es ? "el estado no vale" : "the state is not valid"));
+        pacer_.restart();
+    } else {
+        failed_ = !ok;
+        if (ok) keeper_.state_loaded();
+    }
     std::fprintf(stderr, "play: state %s%s\n", ok ? "loaded" : "not loaded: ", error.c_str());
 }
 

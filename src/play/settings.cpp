@@ -13,9 +13,11 @@ namespace play {
 namespace {
 
 constexpr int kW = 960, kH = 544;
-enum Row { kMap, kOpacity, kScreens, kWide, kFine, kFps, kClose, kRows };
-constexpr int kRowTop = 70, kRowHigh = 48;  // in the window
+enum Row { kMap, kOpacity, kScreens, kWide, kFine, kFps, kSave, kLoad, kClose, kRows };
+constexpr int kRowTop = 64, kRowHigh = 44;  // in the window
 constexpr int kValueX = 250;                // where the values begin, in it
+
+constexpr int kArrow = 60;                  // how far an arrow's touch goes
 
 constexpr uint32_t kBack = 0xFF2A2014, kEdge = 0xFF40C0F0, kPicked = 0xFF5A4020, kText = 0xFFF0F0F0, kDim = 0xFFA0A0A0, kOff = 0xFF605850;
 
@@ -26,6 +28,7 @@ bool in(const Rect& r, int x, int y, int more = 0) {
 // (a row that does nothing now)
 bool idle(const MenuView& v, int row) {
     return (row == kOpacity && !v.now.map) || (row == kWide && !v.can_wide) ||
+           (row == kSave && !v.can_save) || (row == kLoad && v.slots[v.slot].empty()) ||
            (row == kFine && !kLayout[v.now.layout].large) || (v.now.layout != 0 && row < kFine && row != kScreens);
 }
 
@@ -116,8 +119,8 @@ void draw_menu(uint32_t* picture, const MenuView& v, int layout) {
     c.text(kWindow.x + (kWindow.w - width(title, 2)) / 2, kWindow.y + 18, 2, kEdge, title);
     const char* const help = es ? "Cruceta: elegir y cambiar   X: cerrar   O toca la pantalla" : "D-pad: choose and change   Cross: close   Or touch";
     c.text(kWindow.x + (kWindow.w - width(help, 1)) / 2, kWindow.y + 46, 1, kDim, help);
-    static const char* const kNames[2][kRows] = {{"Map", "Map opacity", "Screens", "Picture", "Resolution", "FPS counter", "Close"},
-                                                 {"Mapa", "Opacidad", "Pantallas", "Imagen", "Resolución", "Ver los FPS", "Cerrar"}};
+    static const char* const kNames[2][kRows] = {{"Map", "Map opacity", "Screens", "Picture", "Resolution", "FPS counter", "Save state", "Load state", "Close"},
+                                                 {"Mapa", "Opacidad", "Pantallas", "Imagen", "Resolución", "Ver los FPS", "Guardar est.", "Cargar est.", "Cerrar"}};
     static const char* const kScreenNames[2][kLayouts] = {{"Game + map", "Game large", "Two equal", "Map large"},
                                                           {"Juego + mapa", "Juego grande", "Dos iguales", "Mapa grande"}};
     for (int i = 0; i < kRows; i++) {
@@ -138,16 +141,28 @@ void draw_menu(uint32_t* picture, const MenuView& v, int layout) {
         if (i == kWide) value = v.now.wide && v.can_wide ? (es ? "Panorámica" : "Wide") : (es ? "Estirada" : "Stretched");
         if (i == kFine) value = v.now.fine ? "x2" : "x1";
         if (i == kFps) value = v.now.fps ? (es ? "Sí" : "Yes") : "No";
+        if (i == kSave || i == kLoad) {
+            std::snprintf(buf, sizeof buf, es ? "Ranura %d" : "Slot %d", v.slot + 1);
+            if (v.sure && i == v.row) value = es ? "Seguro?" : "Sure?";
+        }
         const int left = kWindow.x + kValueX, right = r.x + r.w - 20;
         c.text(left, y, 2, off ? kOff : kEdge, "<");
         c.text(right, y, 2, off ? kOff : kEdge, ">");
         c.text(left + 16 + (right - left - 16 - width(value, 2)) / 2, y, 2, off ? kOff : kText, value);
     }
+    // What the slot holds, or what is asked; the time played.
+    const std::string& in = v.slots[v.slot];
+    std::string line = (es ? "Ranura " : "Slot ") + std::to_string(v.slot + 1) + ": " + (in.empty() ? (es ? "vacía" : "empty") : in);
+    if (v.sure && v.row == kSave) line = es ? "Pierdes lo que hay en la ranura. Otra vez para guardar" : "What the slot holds is lost. Once more to save";
+    if (v.sure && v.row == kLoad) line = es ? "Pierdes lo jugado desde que guardaste. Otra vez para cargar" : "What you played since your last save is lost. Once more to load";
+    const int under = row_rect(kRows).y + 2;
+    c.text(kWindow.x + (kWindow.w - width(line.c_str(), 1)) / 2, under, 1, v.sure ? kEdge : kDim, line.c_str());
+    if (!v.played.empty()) c.text(kWindow.x + (kWindow.w - width(v.played.c_str(), 2)) / 2, under + 19, 2, kText, v.played.c_str());
 }
 
 void Menu::change(int row, int by) {
     Settings& s = view_.now;
-    if (row == kClose) return close();
+    if (row == kSave || row == kLoad) view_.slot = (view_.slot + by + kSlots) % kSlots;  // (an empty one can be gone past)
     if (idle(view_, row)) return;
     if (row == kMap) s.map = !s.map;
     if (row == kOpacity) s.map_opacity = (s.map_opacity / 10 - 1 + by + 10) % 10 * 10 + 10;
@@ -157,8 +172,19 @@ void Menu::change(int row, int by) {
     if (row == kFps) s.fps = !s.fps;
 }
 
+// Circle, or a touch on the row.
+void Menu::press(int row) {
+    const bool sure = std::exchange(view_.sure, false);
+    if (row == kClose) return close();
+    if (row != kSave && row != kLoad) return change(row, 1);
+    if (idle(view_, row)) return;
+    if (!sure && (row == kLoad || !view_.slots[view_.slot].empty())) return void(view_.sure = true);
+    asked_ = row == kSave ? 1 : 2;
+    close();
+}
+
 void Menu::close() {
-    view_.open = false;
+    view_.open = view_.sure = false;
     if (!view_.now.save(path_)) std::fprintf(stderr, "play: the options could not be kept (%s)\n", path_.c_str());
 }
 
@@ -177,16 +203,22 @@ bool Menu::step(bool offered, int layout, Pad& p) {
         const int way = std::hypot(p.lx, p.ly) < (stick_ ? 0.4f : 0.7f) ? 0 : std::fabs(p.ly) > std::fabs(p.lx) ? (p.ly < 0 ? 1 : 2) : (p.lx < 0 ? 3 : 4);
         const int go = way != stick_ ? way : 0;
         stick_ = way;
+        if (go || (pressed & ~ntr::KeyA)) view_.sure = false;
         if ((pressed & ntr::KeyUp) || go == 1) view_.row = (view_.row + kRows - 1) % kRows;
         if ((pressed & ntr::KeyDown) || go == 2) view_.row = (view_.row + 1) % kRows;
         if (((pressed & ntr::KeyLeft) || go == 3) && view_.row != kClose) change(view_.row, -1);
         if (((pressed & ntr::KeyRight) || go == 4) && view_.row != kClose) change(view_.row, 1);
-        if (pressed & ntr::KeyA) change(view_.row, 1);
+        if (pressed & ntr::KeyA) press(view_.row);
         if (down) {
             for (int i = 0; i < kRows; i++)
                 if (in(row_rect(i), p.fx, p.fy)) {
+                    if (i != view_.row) view_.sure = false;
                     view_.row = i;
-                    change(i, i != kClose && p.fx >= kWindow.x + kValueX - 12 && p.fx < kWindow.x + kValueX + 60 ? -1 : 1);
+                    const int left = kWindow.x + kValueX - 12, right = kWindow.x + kWindow.w - 8;
+                    const int by = p.fx >= left && p.fx < left + 12 + kArrow ? -1 : p.fx >= right - kArrow ? 1 : 0;
+                    if (by && i != kClose) view_.sure = false, change(i, by);
+                    else press(i);
+                    break;
                 }
             if (view_.open && (!in(kWindow, p.fx, p.fy))) close();
         }
@@ -201,7 +233,7 @@ bool Menu::step(bool offered, int layout, Pad& p) {
     view_.button = offered || view_.open;
     p.buttons &= ~taken_;
     if (ours_) p.touching = false;
-    return !(before.now == view_.now) || before.button != view_.button || before.open != view_.open || before.row != view_.row;
+    return !(before == view_);
 }
 
 }  // namespace play
