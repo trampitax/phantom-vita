@@ -28,6 +28,7 @@
 //   arm7_fast 1|0: the ARM7 run by src/arm7, or by melonDS's interpreter; the same result either way.
 //   arm7_compiled 1|0: with arm7_fast, its program compiled beforehand (tools/arm7_gen.py), or interpreted; the same too.
 //   arm7_sleep 1|0: fewer stops of the ARM9 while the ARM7 sleeps (src/arm7/sleep.hpp).
+//   echo_parts 4|0..32: the parts the echo of some places is worked out in; 0: the game's 32 (src/arm9/echo.hpp).
 //   gx_fast 1|0: the geometry engine by src/gx, or by melonDS; the same result either way.
 //   skip_waits 1|0 (with gx_fast): loops that wait for the geometry engine or the divider cut short (src/gx/gx.hpp).
 //   spu_fast 1|0: the sound mixed by src/spu, or by melonDS; the same samples either way.
@@ -71,6 +72,7 @@
 #include "ntr/runtime.hpp"
 #include "ph_hooks.hpp"
 #include "calls.hpp"
+#include "echo.hpp"
 #include "memory.hpp"
 #include "probes.hpp"
 #include "spu.hpp"
@@ -158,6 +160,7 @@ struct Args {
     bool arm7_fast = true;
     bool arm7_compiled = true;
     bool arm7_sleep = true;
+    int echo_parts = 4;
     bool arm7_trace = false;
     bool gx_fast = true;
     bool skip_waits = true;
@@ -216,6 +219,7 @@ struct Args {
         else if (k == "arm7_fast") arm7_fast = v != 0;
         else if (k == "arm7_compiled") arm7_compiled = v != 0;
         else if (k == "arm7_sleep") arm7_sleep = v != 0;
+        else if (k == "echo_parts") echo_parts = v;
         else if (k == "arm7_trace") arm7_trace = v != 0;
         else if (k == "gx_fast") gx_fast = v != 0;
         else if (k == "skip_waits") skip_waits = v != 0;
@@ -244,15 +248,15 @@ struct Args {
 
     // Every setting, for the report: a run's result says how it was made.
     std::string describe() const {
-        char buf[600];
+        char buf[700];
         std::snprintf(buf, sizeof buf,
                       "settings: threaded=%d cpu_speed=%d frames=%llu mic_fast=%d spi_instant=%d rtc_batch=%d "
                       "spu_batch=%d sync_cycles=%d timing=%d fps_probe=%d perf_log=%d gpu_display=%d gpu2d=%d "
                       "gpu2d_flip=%d gpu2d_in_place=%d gpu3d=%d gpu3d_options=%d gpu2d_fast=%d arm7_fast=%d arm7_compiled=%d arm7_sleep=%d gx_fast=%d skip_waits=%d gx_instant=%d spu_fast=%d spu_thread=%d "
-                      "gpu_profile=%d gpu3d_repeat=%d gpu3d_check=%d sound=%d arm9_calls=%d\n",
+                      "gpu_profile=%d gpu3d_repeat=%d gpu3d_check=%d sound=%d arm9_calls=%d echo_parts=%d\n",
                       threaded, cpu_speed, (unsigned long long)frames, mic_fast, spi_instant, rtc_batch, spu_batch,
                       sync_cycles, timing, fps_probe, perf_log, gpu_display, gpu2d, gpu2d_flip, gpu2d_in_place, gpu3d, gpu3d_options, gpu2d_fast,
-                      arm7_fast, arm7_compiled, arm7_sleep, gx_fast, skip_waits, gx_instant, spu_fast, spu_thread, gpu_profile, gpu3d_repeat, gpu3d_check, sound, arm9_calls);
+                      arm7_fast, arm7_compiled, arm7_sleep, gx_fast, skip_waits, gx_instant, spu_fast, spu_thread, gpu_profile, gpu3d_repeat, gpu3d_check, sound, arm9_calls, echo_parts);
         return buf;
     }
 };
@@ -673,6 +677,7 @@ void* bench_thread(void* p) {
     bench::probes_timing(a.timing);
     arm7::use_compiled(a.arm7_compiled);
     arm7::set_sleep(a.arm7_sleep);
+    arm9::set_echo_parts(a.echo_parts);
 #ifndef __vita__
     const bool trace = a.arm7_trace && arm7_trace::open((a.out.string() + ".arm7").c_str());
     bench::probes_arm7(a.arm7_fast, trace ? arm7_trace::after : nullptr);

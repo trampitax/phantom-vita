@@ -14,7 +14,7 @@ struct Settings {
     int map_opacity = 60;  // per cent
     int layout = 0;        // kLayout
     bool wide = true;      // that layout wide; else the DS's picture stretched
-    bool fine = false;     // the 3D at twice the DS's size, where that is worth it (kLayout's `large`)
+    bool fine = true;      // the 3D at twice the DS's size, where that is worth it (kLayout's `large`)
     bool fps = true;
 
     bool operator==(const Settings&) const = default;

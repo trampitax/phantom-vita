@@ -790,7 +790,7 @@ nearest texels, so their pixels are 2 x 2 squares. The merge's shader is the sam
 the 3D cut down to it. On display, a picture finer than its place gets plain bilinear. Looked at on the PC: the village, the shop, a message, the pause,
 the map, the circle between places, the title; at 1 the same byte for byte. Nothing asks for it yet.
 
-**A finer picture, 4: the option.** "Resolution: x1 / x2" in our options window (`Settings::fine`, normal at first), at once, also
+**A finer picture, 4: the option.** "Resolution: x1 / x2" in our options window (`Settings::fine`, x1 at first, x2 since play-11), at once, also
 while paused. `PlayHost::input` decides each refresh: at double only in the layouts that show the game large (`Layout::large`), and not in a
 scene across both screens (`gpu2d::two_screens`: the title, the shop's counter), where the 3D is drawn at every refresh. The present
 thread changes the size between two pictures (`follow_scale`); if there is no room it stays at normal and the log says so. To measure it: the
@@ -831,6 +831,17 @@ Parts timed: 22 ms the 3D, 20 the composition, of the 50 there are. Video memory
 title's, at x1, where there is one a refresh.
 What is slow now is the emulation, at either size: the temple at 80-100% of full speed (18-20 ms a refresh of the 16.7 there are),
 the title's second part at 55% (29 ms), and the stops of 1-3 s on entering places.
+
+**The temple's echo (after play-11).** In the Temple of the Ocean King the refreshes without a drawing took ~9.7 ms on the Vita against 5.4 to 7.2 on
+Mercay, with the same logic. The difference is its echo: the game records its own sound (the DS's capture units) into a buffer of 512 samples played
+again as it fills, and filters it in 32 parts of 16 samples (overlay 14, `0x021530a0`). Each part is an alarm of the ARM7 and a message to the ARM9:
+17 more interrupts of each CPU a refresh. The filter keeps its own history, so it can be given larger parts: 4 of 128
+(`src/arm9/echo.cpp`, `echo_parts`, 0 the game's 32). The library's other user, the surround sound, asks for 2 itself.
+- On the PC, standing and walking in the temple: 4.9 ms per three refreshes before, 4.0 after (Mercay 4.35). Not yet run on the Vita.
+- The sound: of 64 s in the temple, at rest the samples are the game's or within 8 of them (of thousands), at the same time. The sounds of passing
+  the messages start up to a refresh or two apart, as they also do with the game's own 32 parts and only the CPUs' stops changed
+  (`arm7_sleep=0`). With 8 parts not even that; with 2 the sound does differ, some samples late: not fewer than 4.
+- On the PC a profile shows the sound thread's wake-up (`pthread_cond_signal`) as a quarter of the refresh: that is WSL's cost, not the Vita's.
 
 ## Faults seen on the Vita, and what ended them
 
