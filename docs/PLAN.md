@@ -825,6 +825,13 @@ pass 10.9 ms, the 2D's composition 23.4), the polygons 4. Video memory down to 4
 
 On the PC the pictures are the same byte for byte at both sizes. Not yet run on the Vita.
 
+**A finer picture, 8: x2 keeps up (play-11).** At x2 every 3D picture the game made was shown, on Mercay and in the Temple of the Ocean King:
+20 a second at full speed, none missed (22 shown before, repeats among them, with the game's own lost), the wait for the GPU 0.7 ms a picture.
+Parts timed: 22 ms the 3D, 20 the composition, of the 50 there are. Video memory 30 MiB free when last logged. The only pictures missed, 206, are the
+title's, at x1, where there is one a refresh.
+What is slow now is the emulation, at either size: the temple at 80-100% of full speed (18-20 ms a refresh of the 16.7 there are),
+the title's second part at 55% (29 ms), and the stops of 1-3 s on entering places.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).
