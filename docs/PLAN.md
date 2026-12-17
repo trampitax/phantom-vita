@@ -805,6 +805,10 @@ missing for one picture of the game, the water under it seen (twice in 100 pictu
 on one whole pixel, and with that triangle of no area in the draw llvmpipe left out the whole polygon. Such triangles are no longer sent.
 Whether the Vita's GPU ever did the same is not known. The comparison with melonDS gives the same numbers as before.
 
+**A finer picture, 6: to be run on the Vita.** To learn from that run: whether x2 starts at all (the log's "present: the 3D at 2x from now", with the
+memory left), the report's line for each size, and the pictures shown a second in the same place at x1 and x2. If x2 is too slow: x1.5, or
+the outlines' pass made lighter.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).
