@@ -837,11 +837,27 @@ Mercay, with the same logic. The difference is its echo: the game records its ow
 again as it fills, and filters it in 32 parts of 16 samples (overlay 14, `0x021530a0`). Each part is an alarm of the ARM7 and a message to the ARM9:
 17 more interrupts of each CPU a refresh. The filter keeps its own history, so it can be given larger parts: 4 of 128
 (`src/arm9/echo.cpp`, `echo_parts`, 0 the game's 32). The library's other user, the surround sound, asks for 2 itself.
-- On the PC, standing and walking in the temple: 4.9 ms per three refreshes before, 4.0 after (Mercay 4.35). Not yet run on the Vita.
+- On the PC, standing and walking in the temple: 4.9 ms per three refreshes before, 4.0 after (Mercay 4.35). On the Vita (play-12): 15.3 ms a refresh,
+  20 pictures/s, 97% of full speed with the loads (99.5% without), and the echo sounds right.
 - The sound: of 64 s in the temple, at rest the samples are the game's or within 8 of them (of thousands), at the same time. The sounds of passing
   the messages start up to a refresh or two apart, as they also do with the game's own 32 parts and only the CPUs' stops changed
   (`arm7_sleep=0`). With 8 parts not even that; with 2 the sound does differ, some samples late: not fewer than 4.
 - On the PC a profile shows the sound thread's wake-up (`pthread_cond_signal`) as a quarter of the refresh: that is WSL's cost, not the Vita's.
+
+**The sea (after play-13).** On the Vita the open sea ran at 74%: 22 ms a refresh, ~15 pictures/s. On the PC it takes 5.1 to 6 ms per three refreshes
+against a village's 4.65. What it has more of, and what was done:
+- Waits for the geometry thread: the game reads the geometry engine's vector matrix ~60 words a picture. The emulation's own copy of the matrices
+  answers those too now (`gx::read_matrix`): 1341 waits become 21. Checked against melonDS's at 1.25 million words: none wrong (`PH_CHECK_CLIP`).
+- Waits for the sound's mix: more channels play. While a mix is in hand the sound program's register writes are put by, in order, and its reads of
+  a channel's control are answered when the answer is certain (`src/spu`). The sound is the same byte by byte in two sea runs and one of the temple.
+- The waves, worked out in overlay 15 (`fn_ov015_02129838`, 160 us a refresh on the PC): as they were. Its mesh's inner loop
+  (`fn_ov015_0212a700`, ~1200 vertices) in native code could give 1 to 2 ms a picture on the Vita.
+- Not yet run on the Vita.
+
+**The ship's controls** (`src/play/sea.cpp`, docs/CONTROLS.md). The buttons touch the game's own for the player; which there are, and whether the
+engine is at Go, is read off the bottom screen's sprites. The camera is the game's: a stylus held away from the middle sets how fast it turns
+(`fn_ov000_0209d3d0`), the update takes it (`fn_ov000_0209d274`), and the stick sets the same before it. In the wide picture Go and Stop go out to
+the side. Tried on the PC, save the cannon (the save has none yet).
 
 ## Faults seen on the Vita, and what ended them
 

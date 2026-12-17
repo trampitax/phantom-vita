@@ -9,6 +9,7 @@
 //   right stick         up: blow into the microphone; down: the DS closed while held;
 //                       (the display filled by the bottom screen at first, the map over it)
 //                       right: the next screen layout; left: mark this moment in the log as slow
+//   at sea              the ship's own (sea.hpp); the right stick's uses above, with Select held
 //
 // Link's moves are upstream's hooks in the game (ph_pad_hooks.hpp), and moves.hpp: the game itself is stylus only.
 #pragma once
@@ -25,6 +26,7 @@
 #include "pacer.hpp"
 #include "pad.hpp"
 #include "ph_actions.hpp"
+#include "sea.hpp"
 #include "settings.hpp"
 
 namespace play {
@@ -66,6 +68,7 @@ private:
     ntr::Runtime* rt_ = nullptr;
     ph::actions::Layout buttons_;
     Moves moves_;
+    Sea sea_;
     bool aimed_ = false;  // the right stick was an item's, and is not back at rest
     bool marks_shown_ = false;
     Pacer pacer_;

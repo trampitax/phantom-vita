@@ -79,6 +79,8 @@ const Hud& HudMoves::step(const uint8_t* oam, bool message) {
             else if (right) move[i] = kWideExtra;
             else if (top && b.x1 <= 128) move[i] = -kWideExtra;
             else if (top && b.x0 >= 128) move[i] = kWideExtra;
+        } else if (h > 64 && w <= 64 && (b.x0 <= 4 || b.x1 >= 252)) {  // (the ship's Go and Stop)
+            move[i] = b.x0 <= 4 ? -kWideExtra : kWideExtra;
         } else if (!message && w <= 64 && h <= 64) {
             move[i] = int(std::lround((float(b.x0 + b.x1) / 2 - 128) * (kSpread - 1)));
         }
@@ -112,7 +114,14 @@ int wide_touch(const Hud& hud, bool message, float x, float y) {
         const Hud::Piece& p = hud.pieces[i];
         if (x >= p.x0 + p.dx && x < p.x1 + p.dx && y >= p.y0 && y < p.y1) return whole(x - p.dx);
     }
-    return whole(message ? x : 128 + (x - 128) / kSpread);
+    const int at = whole(message ? x : 128 + (x - 128) / kSpread);
+    // (the world beside a piece that went out: not where the game still has that piece)
+    if (!message)
+        for (int i = 0; i < hud.count; i++) {
+            const Hud::Piece& p = hud.pieces[i];
+            if (std::abs(p.dx) == kWideExtra && at >= p.x0 && at < p.x1 && y >= p.y0 && y < p.y1) return whole(p.dx > 0 ? p.x0 - 2 : p.x1 + 1);
+        }
+    return at;
 }
 
 }  // namespace gpu2d

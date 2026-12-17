@@ -1,0 +1,145 @@
+#include "sea.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include "ntr/recomp.h"
+#include "ntr/runtime.hpp"
+
+namespace {
+
+// The camera's turn this refresh, for the hook below. (The game and the controls are on the same thread.)
+struct {
+    bool ours = false;  // a touch of ours, or none, is on the screen: it is not to turn the camera
+    float x = 0, y = 0;
+} g_camera;
+
+}  // namespace
+
+// The free camera, once each time the game moves (the object: its vtable 0x020E4B08, overlay 0). What the stylus held away from the
+// middle asks for is there by now: +0x16 whether it does, +0x1A and +0x1C how much to turn up or down and to the sides,
+// in 65536ths of a turn, +0x20 no longer following the ship.
+extern "C" void __real_fn_ov000_0209d274(NtrCpu* c);
+extern "C" void __wrap_fn_ov000_0209d274(NtrCpu* c) {
+    if (g_camera.ours) {
+        const uint32_t at = c->r[0];
+        const bool turns = g_camera.x != 0 || g_camera.y != 0;
+        ntr_wr8(c, at + 0x16, turns);
+        if (turns) {
+            ntr_wr16(c, at + 0x1A, uint16_t(int(std::lround(g_camera.y * 340))));
+            ntr_wr16(c, at + 0x1C, uint16_t(int(std::lround(g_camera.x * -560))));
+            ntr_wr32(c, at + 0x20, 0);
+        }
+    }
+    __real_fn_ov000_0209d274(c);
+}
+
+namespace play {
+
+namespace {
+
+constexpr int kAtSea = 0, kCannonGame = 1;  // courses
+constexpr uint32_t kDpad = ntr::KeyUp | ntr::KeyDown | ntr::KeyLeft | ntr::KeyRight;
+constexpr uint32_t kOurs = kDpad | ntr::KeyA | ntr::KeyB | ntr::KeyX | ntr::KeyY | ntr::KeyL | ntr::KeyR;
+constexpr int kTouch = 6, kApart = 6;  // refreshes (the game reads the screen once in three)
+constexpr int kShown = 180;
+
+// The game's buttons on the bottom screen.
+struct Buttons {
+    bool jump = false, engine = false, going = false, route = false, back = false, confirm = false;
+    explicit Buttons(const uint8_t* oam) {
+        for (int i = 0; i < 128; i++) {
+            const uint8_t* a = oam + i * 8;
+            const int attr0 = a[0] | a[1] << 8, attr1 = a[2] | a[3] << 8;
+            if ((attr0 >> 8) & 3) continue;  // (hidden, or turned)
+            const int size = (attr0 >> 14) << 2 | attr1 >> 14;  // shape, size
+            const int x = (attr1 & 0x1FF) - ((attr1 & 0x100) ? 512 : 0), y = attr0 & 0xFF;
+            if (size == (1 << 2 | 0) && x == 112 && y == 168) jump = true;
+            if (size == (1 << 2 | 2) && x == 208 && y == 168) route = true;
+            if (size == (1 << 2 | 2) && x == 222 && y == 87) engine = true;
+            if (size == 0 && x == 216 && y > 80 && y < 106) going = true;  // (the frame around Go; around Stop, 24 lower)
+            if (size == 2 && x > -4 && x < 4 && y == 159) back = true;
+            if (size == (1 << 2 | 3) && x == 59 && y == 108) confirm = true;
+        }
+    }
+};
+
+float curve(float v) { return v * std::fabs(v); }
+// A stick out of its dead zone, its middle finer than its edge.
+void stick(float& x, float& y) {
+    const float far = std::hypot(x, y), in = std::clamp((far - 0.2f) / 0.75f, 0.0f, 1.0f);
+    x = far > 0 ? curve(x / far * in) / std::max(0.01f, std::fabs(x / far)) : 0;
+    y = far > 0 ? curve(y / far * in) / std::max(0.01f, std::fabs(y / far)) : 0;
+}
+
+}  // namespace
+
+bool Sea::step(int course, const uint8_t* sprites, bool message, Pad& p, uint32_t& held, uint32_t& pressed, int& x, int& y) {
+    g_camera = {};
+    hud_ = {};
+    here_ = course == kAtSea || course == kCannonGame;
+    if (!here_) {
+        touches_.cancel(), aim_left_ = 0, aim_x_ = 128, aim_y_ = 80;
+        select_ = false, select_left_ = 0;
+        return false;
+    }
+
+    // Select: the game's only once it is let go, if the right stick was not used with it.
+    const bool select = held & ntr::KeySelect;
+    if (select && !select_) select_used_ = false;
+    if (select && std::hypot(p.rx, p.ry) > 0.5f) select_used_ = true;
+    if (!select && select_ && !select_used_) select_left_ = kTouch, pressed |= ntr::KeySelect;
+    else pressed &= ~ntr::KeySelect;
+    select_ = select;
+    held &= ~ntr::KeySelect;
+    if (select_left_ > 0) select_left_--, held |= ntr::KeySelect;
+
+    const Buttons on(sprites);
+    const bool sailing = on.jump || on.engine || on.route, chart = !sailing && (on.back || on.confirm);
+    const bool aims = !message && (sailing || course == kCannonGame);
+    if (p.touching) touches_.cancel();
+    const auto touch = [this](int tx, int ty) { touches_.cancel(), touches_.wait(3), touches_.press(tx, ty, kTouch), touches_.wait(kApart); };
+
+    if (chart) {
+        if (on.confirm) {
+            if (pressed & ntr::KeyA) touch(91, 128);
+            else if (pressed & ntr::KeyB) touch(163, 128);
+        } else if (pressed & (ntr::KeyB | ntr::KeyX)) {
+            touch(14, 177);
+        }
+        held &= ~kOurs, pressed &= ~kOurs;
+        p.lx = p.ly = 0;
+    } else if (aims) {
+        if (!p.touching) {
+            g_camera.ours = course == kAtSea;
+            if (!select) g_camera.x = p.rx, g_camera.y = p.ry, stick(g_camera.x, g_camera.y);
+        }
+        if ((pressed & ntr::KeyB) && on.jump) touch(128, 180);
+        else if ((pressed & ntr::KeyA) && on.engine) touch(238, on.going ? 127 : 97);
+        else if ((pressed & ntr::KeyX) && on.route) touch(234, 181);
+        // The cannon's mark: where the game has no buttons.
+        float lx = p.lx, ly = p.ly;
+        if (held & kDpad) {
+            lx = float(!!(held & ntr::KeyRight)) - float(!!(held & ntr::KeyLeft));
+            ly = float(!!(held & ntr::KeyDown)) - float(!!(held & ntr::KeyUp));
+        }
+        stick(lx, ly);
+        const bool fires = held & (ntr::KeyR | ntr::KeyL);
+        aim_y_ = std::clamp(aim_y_ + ly * 3.0f, 18.0f, 156.0f);
+        // (Go and Stop are at the right, in the middle)
+        aim_x_ = std::clamp(aim_x_ + lx * 3.2f, 6.0f, aim_y_ > 60 && aim_y_ < 140 ? 212.0f : 250.0f);
+        if (fires || lx != 0 || ly != 0) aim_left_ = kShown;
+        if (aim_left_ > 0) aim_left_--;
+        if (fires && !touches_.busy() && !p.touching)
+            touches_.press(int(std::lround(aim_x_)), int(std::lround(aim_y_)), 4), touches_.wait(5);
+        hud_.shown = aim_left_ > 0, hud_.x = aim_x_, hud_.y = aim_y_, hud_.down = fires;
+        held &= ~kOurs, pressed &= ~kOurs;
+        p.lx = p.ly = 0;
+    } else {
+        touches_.cancel();
+        return false;
+    }
+    return touches_.step(x, y);
+}
+
+}  // namespace play

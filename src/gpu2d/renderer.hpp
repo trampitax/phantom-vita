@@ -59,6 +59,8 @@ bool two_screens();
 
 // Whether the pause's dark lines lie over the game, in the last frame (sheet_over). The emulation's thread.
 bool paused();
+// The sprites (OAM, 1024 bytes) of the bottom screen in the last frame.
+const uint8_t* bottom_sprites();
 
 // The wide picture (wide.hpp). set_wide_pictures: the 3D recorded has the margins (set before the runtime is created, with
 // gx::set_wide_extra). wide_layout, at any time: whether engine A, on the bottom screen, may be shown so now; message: a conversation.

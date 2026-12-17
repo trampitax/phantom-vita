@@ -69,6 +69,7 @@ struct WideNow {
     }
 } g_wide;
 bool g_paused = false;
+uint8_t g_bottom_oam[1024];
 
 // What changes at most once a frame, as melonDS's OpenGL renderer takes it: the VRAM banks mapped to each region,
 // flattened (MakeVRAMFlat_*Coherent rebuilds what changed since the last call), then copied. Taken when VBlank starts:
@@ -409,6 +410,7 @@ private:
         g_wide.look(GPU, d.oam, d.lines.screen_swap[0] != 0);
         d.wide = g_wide.now;
         g_paused = sheet_over(d.oam);
+        std::memcpy(g_bottom_oam, d.oam + (d.lines.screen_swap[0] ? 1024 : 0), sizeof g_bottom_oam);
         if (d.wide) d.hud = g_wide.hud;
         d.render3d_xpos = GPU.GPU3D.GetRenderXPos();
         d.render3d_abort = GPU.GPU3D.AbortFrame ? 1 : 0;
@@ -520,6 +522,7 @@ void wide_layout(bool on, bool message) { g_wide.layout = on, g_wide.message = m
 const Hud* wide_hud() { return g_wide.now ? &g_wide.hud : nullptr; }
 bool wide_flat() { return g_wide.flat; }
 bool paused() { return g_paused; }
+const uint8_t* bottom_sprites() { return g_bottom_oam; }
 bool two_screens() { return g_capture.holds > 0; }
 Stats stats() { return g_stats; }
 const FrameLines* last_frame() { return g_have_last ? &g_frames[g_back ^ 1] : nullptr; }

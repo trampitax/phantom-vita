@@ -135,16 +135,18 @@ void PlayHost::input() {
     leaving_ = (held & kLeave) == kLeave ? leaving_ + 1 : 0;
     if (leaving_ >= 120) quit_ = true;
 
-    // What upstream's hooks do not do (moves.hpp); with an item ready, the right stick aims it.
+    // The ship (sea.hpp); else what upstream's hooks do not do (moves.hpp): with an item ready, the right stick aims it.
     int mx = 0, my = 0;
-    const bool mine = moves_.step(*rt_, p, held, pressed, mx, my);
+    const bool select = held & ntr::KeySelect;
+    bool mine = sea_.step(course_, gpu2d::bottom_sprites(), message, p, held, pressed, mx, my);
+    if (!mine) mine = moves_.step(*rt_, p, held, pressed, mx, my);
     show_aim();
 
     // The right stick: something to hold (up, down) or to do once (left, right).
     int way = 0;
     if (moves_.aiming()) aimed_ = true;
     else if (std::hypot(p.rx, p.ry) < 0.3f) aimed_ = false;  // (back at rest after the aiming)
-    if (!aimed_ && std::hypot(p.rx, p.ry) > (right_ ? 0.5f : 0.75f))
+    if (!aimed_ && !(sea_.here() && !select) && std::hypot(p.rx, p.ry) > (right_ ? 0.5f : 0.75f))
         way = right_ ? right_ : std::fabs(p.ry) > std::fabs(p.rx) ? (p.ry < 0 ? 1 : 3) : (p.rx > 0 ? 2 : 4);
     if (way != right_) {
         if (way == 2) {
@@ -178,7 +180,7 @@ void PlayHost::input() {
 
 // The item's reticle, its line or path, over the bottom screen.
 void PlayHost::show_aim() {
-    const ntr::AimHud& h = moves_.hud();
+    const ntr::AimHud& h = sea_.hud().shown ? sea_.hud() : moves_.hud();
     if (!h.shown && !marks_shown_) return;
     marks_shown_ = h.shown;
     Mark m[kMostMarks];

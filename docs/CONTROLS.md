@@ -48,16 +48,35 @@ Choose the item on the touch screen, as on the DS. Then:
 
 You can also hold L or R and touch or draw on the screen with a finger.
 
+## The ship
+
+| Vita | What it does |
+|---|---|
+| Right stick | Turns the camera. Pushed a little, it turns slowly |
+| Left stick, D-pad | Moves the cannon's mark over the sea |
+| R or L | Fires the cannon at the mark, again and again while held |
+| Cross | Jumps |
+| Circle | Stop, or Go |
+| Triangle | Opens the chart |
+| Triangle or Cross, on the chart | Back to the ship |
+| Circle or Cross, with a route drawn | GO! or CANCEL |
+| Select held, with the right stick | What the right stick does on land (see below) |
+| Select, let go | The collection screen |
+
+Draw the route and write notes by touch. Fishing and salvage are by touch too.
+
 ## Touch screen
 
 A finger on the DS's bottom screen is the stylus: menus, the map and its notes, answers in a conversation, puzzles and
-the ship are played this way. A finger always comes before the buttons.
+the ship's chart are played this way. A finger always comes before the buttons.
 
 With the game over the whole display you see more to the sides than on the DS, and can touch there
 too. The map in the corner lets touches through: they reach the game under it. When a scene plays on both of the DS's
 screens (the title, the shop), the two are shown side by side until it ends.
 
 ## The right stick, with no item held ready
+
+(At sea: with Select held.)
 
 | Direction | What it does |
 |---|---|
@@ -98,6 +117,8 @@ With the map hidden you also miss what the game shows on the DS's top screen now
 
 ## Not there yet
 
+- The ship's cannon with the stick and R has not been tried in the game itself yet, nor the ship's controls in the cannon game.
+- Fishing and salvage with the sticks: by touch.
 - Choosing an answer with the D-pad or the stick: touch it.
 - Changing which button does what.
 - Aiming items with the right stick has not been tried in the game itself yet. If an item misbehaves, use the touch

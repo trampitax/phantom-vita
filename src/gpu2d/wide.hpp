@@ -24,8 +24,9 @@ struct Hud {
 };
 
 // From engine A's OAM (1024 bytes). Sprites that touch go together. Those along the top and the bottom that reach a side go out
-// to it (hearts, Menu); the rest go as the 3D under them does, which is spread wider (a mark over somebody's head), save in a
-// conversation (`message`: the box and its answers stay together in the middle). One moved last time that has not changed
+// to it (hearts, Menu), and so do tall ones along a side (the ship's Go and Stop); the rest go as the 3D under them does,
+// which is spread wider (a mark over somebody's head), save in a conversation (`message`: the box and its answers stay
+// together in the middle). One moved last time that has not changed
 // keeps its move, whatever it touches now (Menu under the box of a message).
 class HudMoves {
 public:
