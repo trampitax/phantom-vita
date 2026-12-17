@@ -798,6 +798,13 @@ report has a line for each size (the wait for the GPU after each picture; one pi
 line a second ends with the pictures shown and the size. The FPS counter is the game's speed: if the GPU falls behind, the game keeps its
 speed and fewer pictures are shown, which only that column tells. On the PC: `--set fine=1`. Not yet run on the Vita.
 
+**A finer picture, 5: checked on the PC.** Five runs (the village, the shop, a message, the menu bar, the pause, the map), a picture in 20, made
+by the build before any of this, by this one at x1 and by this one at x2: at x1 all 750 the same byte for byte; at x2 each set beside x1's in
+squares of 32 pixels, to find what moved or was missing. That found a fault older than this, at x1 only: a tile of the ground
+missing for one picture of the game, the water under it seen (twice in 100 pictures walking). A polygon cut at the picture's edge had two corners
+on one whole pixel, and with that triangle of no area in the draw llvmpipe left out the whole polygon. Such triangles are no longer sent.
+Whether the Vita's GPU ever did the same is not known. The comparison with melonDS gives the same numbers as before.
+
 ## Faults seen on the Vita, and what ended them
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).

@@ -441,12 +441,21 @@ void Renderer::draw(const Frame& f) {
             verts_.push_back({x * w, y * w, z * w, w, float(v.r), float(v.g), float(v.b), (float(v.s) + kTexelIn) * su,
                               (float(v.t) + kTexelIn) * sv, float(alpha), float(id)});
         };
+        // (a triangle with no area, as where two corners cut at the picture's edge fall on one pixel, covers nothing; but with one among
+        // them the PC's llvmpipe left out the whole polygon: a tile of the ground missing for a picture)
+        auto flat = [&](const gpu3d::Vertex& a, const gpu3d::Vertex& b, const gpu3d::Vertex& c) {
+            auto at = [&](int32_t pixel, uint8_t part) { return int64_t(pixel) * 256 + (fine ? part : 0); };
+            const int64_t ax = at(a.x, a.part_x), ay = at(a.y, a.part_y);
+            return (at(b.x, b.part_x) - ax) * (at(c.y, c.part_y) - ay) == (at(c.x, c.part_x) - ax) * (at(b.y, b.part_y) - ay);
+        };
         for (uint32_t j = 1; j + 1 < p.count; j++) {
+            if (flat(f.verts[p.first], f.verts[p.first + j], f.verts[p.first + j + 1])) continue;
             put(f.verts[p.first]);
             put(f.verts[p.first + j]);
             put(f.verts[p.first + j + 1]);
         }
         const GLsizei count = GLsizei(verts_.size()) - first;
+        if (!count) continue;
         const GLenum func = margin ? GL_LEQUAL : GL_LESS;
         const GLuint name = tex ? tex->name : 0;
         Program* const programs = programs_[tex ? 1 : 0][!tex && mode == 1 ? 0 : mode];
