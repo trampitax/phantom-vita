@@ -8,7 +8,8 @@
 //   a block of stone or a lever in hand (circle): the stick does what the arrows on the touch screen do, along the way he
 //             faces; circle or cross lets go; circle kept held: he takes the block again after each step
 //   L or R    held, an item is ready, and is aimed with the right stick (upstream's item_aim.hpp): the other of the two
-//             uses it (held: draws the boomerang's path, let go: thrown); circle the same, cross cancels
+//             uses it (held: draws the boomerang's path, let go: thrown); circle the same, cross cancels. The boomerang's
+//             path and the bombchu's: either stick draws it from Link, and let go, it is thrown (cross only before)
 #pragma once
 
 #include <cstdint>
@@ -50,6 +51,9 @@ private:
     ntr::AimHud hud_;
     bool aiming_ = false, blow_ = false;
     uint32_t ready_ = 0;                       // L or R: the one pressed first
+    bool drawing_ = false, thrown_ = false;    // a path drawn by a stick; thrown with circle, still held
+    int rest_ = 0;                             // refreshes its stick has been let go
+    static constexpr int kRest = 6;
     int tap_x_ = 0, tap_y_ = 0, tap_left_ = 0;  // a touch of ours: a throw, or (act_) what he stands against
     bool act_ = false;
     int wait_left_ = 0, after_left_ = 0;        // standing before and after it

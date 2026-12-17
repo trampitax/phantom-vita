@@ -183,6 +183,23 @@ bool Moves::step(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, in
         ntr::AimRaw raw;
         raw.lx = p.lx, raw.ly = p.ly, raw.rx = p.rx, raw.ry = p.ry;
         raw.rt = (shoulders & ~ready_) ? 1.0f : 0.0f;
+        // A path (the boomerang, the bombchu), as Link stands to draw it: either stick draws from him at once, and let go,
+        // he throws; circle throws sooner. (Once drawn the game throws it whatever: cross is nothing then.)
+        if (ctx.profile == ntr::AimProfile::Path) {
+            const bool left = std::hypot(p.lx, p.ly) > std::hypot(p.rx, p.ry);
+            const float sx = left ? p.lx : p.rx, sy = left ? p.ly : p.ry;
+            const bool pushed = std::hypot(sx, sy) > 0.3f;
+            if (drawing_) pressed &= ~ntr::KeyB;
+            if (pushed && !(held & ntr::KeyA)) drawing_ = true, rest_ = 0;
+            else if (drawing_ && (!pushed || (pressed & ntr::KeyA)) && (++rest_ >= kRest || (pressed & ntr::KeyA))) drawing_ = false, thrown_ = true;
+            if (!(held & ntr::KeyA)) thrown_ = false;
+            raw.rx = sx, raw.ry = sy, raw.lx = raw.ly = 0;
+            if (drawing_) raw.rt = 1;
+            if (thrown_) held &= ~ntr::KeyA;  // (the circle that threw is not the next path's)
+            p.lx = p.ly = 0, held &= ~kDpad;
+        } else {
+            drawing_ = thrown_ = false;
+        }
         raw.lt = (held & ntr::KeyY) ? 1.0f : 0.0f;
         raw.a_held = held & ntr::KeyA, raw.b_pressed = pressed & ntr::KeyB;
         const ntr::AimOut out = aim_.step(ctx, raw, ntr::AimTuning{});
@@ -196,7 +213,7 @@ bool Moves::step(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, in
         return out.touch.on;
     }
     if (aim_.profile() != ntr::AimProfile::None) aim_.reset();
-    hud_ = {};
+    hud_ = {}, drawing_ = thrown_ = false;
 
     // The sword.
     if (g_stroke > 0) g_stroke--;

@@ -41,7 +41,7 @@ Choose the item on the touch screen, as on the DS. Then:
 | The other of L and R, or Circle | Uses it |
 | Cross | Cancels |
 
-- **Boomerang, bombchu**: hold the second button, draw the path with the right stick, let go to throw.
+- **Boomerang, bombchu**: draw the path with either stick: it starts at Link. Let go of the stick and it is thrown (or press Circle). A path begun is always thrown, as on the DS: to put the item away, let go of L or R before drawing.
 - **Bow**: hold the second button, aim, let go to shoot.
 - **Bombs**: the farther the stick is pushed, the farther the bomb goes. Square drops it at Link's feet.
 - **Grappling hook, hammer, shovel**: move the mark with the stick and tap the second button.
