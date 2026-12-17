@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "calls.hpp"
+#include "spu.hpp"
 
 namespace arm9 {
 namespace {
@@ -20,4 +21,11 @@ extern "C" void __wrap_fn_main_0201e6b4(NtrCpu* c) {
     if (arm9::g_parts && c->r[1] == 0x800 && ntr_rd32(c, sp) == 32 && ntr_rd32(c, sp + 4) == kEcho)
         ntr_wr32(c, sp, uint32_t(arm9::g_parts));
     __real_fn_main_0201e6b4(c);
+}
+
+// What the library calls at each part recorded: what the mixing thread recorded is to be in memory by then (src/spu/spu.hpp).
+extern "C" void __real_fn_main_0201ede8(NtrCpu* c);
+extern "C" void __wrap_fn_main_0201ede8(NtrCpu* c) {
+    spu::finish();
+    __real_fn_main_0201ede8(c);
 }

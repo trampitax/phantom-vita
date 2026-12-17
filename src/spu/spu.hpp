@@ -24,7 +24,11 @@ namespace spu {
 // With `threaded` each mix is done on a thread of its own, with the same result. What it needs of the DS's memory (the
 // next bytes of each channel's sound) is copied when the event comes; the rest is the SPU's own, and everything of
 // melonDS's that touches it waits for the mix first (finish(), through the linker's --wrap). A mix the thread has not
-// begun by then is done there and then by who needs it. With sound capture on, which writes to memory, no thread.
+// begun by then is done there and then by who needs it.
+//
+// Not so the game's sound program, which looks at the channels and sets them while a mix is in hand: what it writes is put by
+// until the mix is done, and it is told a channel's control as it will be then, if that can be said beforehand (the mix changes
+// nothing of it but the bit that a sound has ended).
 void install(melonDS::NDS& n, bool ours, bool threaded, void (*after)(melonDS::SPU&));
 
 // Until the mix that was given to the thread is done.
@@ -34,6 +38,7 @@ struct Counts {
     uint64_t mixes = 0, given = 0;       // of them, given to the thread
     uint64_t taken_back = 0, waits = 0;  // not begun when needed; begun and not done yet
     uint64_t taken_back_us = 0, waits_us = 0;  // what those two took of the emulation
+    uint64_t put_by = 0, told = 0;       // writes put by, and reads answered, with a mix in hand
     uint64_t unforeseen = 0;             // reads of memory the copy had not foreseen (should be none)
 };
 extern Counts counts;

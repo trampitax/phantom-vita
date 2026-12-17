@@ -5,6 +5,7 @@
 #include "sleep.hpp"
 #include "vec.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <thread>
 
@@ -1299,12 +1300,13 @@ struct Shadow {
     s32 tex_sp = 0;
 } shade;
 
-// The emulation's own position and projection matrices. The game draws, and asks for the matrix it has come to (it makes the
+// The emulation's own position, vector and projection matrices. The game draws, and asks for the matrix it has come to (it makes the
 // projection the identity and reads the clip matrix), some ten times in a frame it draws in: with the thread's, each time waited until
-// all that was queued before, thousands of vertices, was done. The matrix commands are put by here, and worked out when the game asks.
+// all that was queued before, thousands of vertices, was done. The sea asks for the vector matrix too, 60 words of it in a picture. The
+// matrix commands are put by here, and worked out when the game asks.
 struct Matrices {
     static constexpr u32 kKept = 4096;
-    s32 pos[16], proj[16], pos_stack[32][16], proj_stack[16], clip[16];
+    s32 pos[16], vec[16], proj[16], pos_stack[32][16], vec_stack[32][16], proj_stack[16], clip[16];
     s32 pos_sp, proj_sp;
     u32 mode, words;
     s32 params[16];
@@ -1314,8 +1316,10 @@ struct Matrices {
 
     void adopt(const GPU3D& g) {
         copy_matrix(pos, g.PosMatrix);
+        copy_matrix(vec, g.VecMatrix);
         copy_matrix(proj, g.ProjMatrix);
         std::memcpy(pos_stack, g.PosMatrixStack, sizeof pos_stack);
+        std::memcpy(vec_stack, g.VecMatrixStack, sizeof vec_stack);
         copy_matrix(proj_stack, g.ProjMatrixStack);
         pos_sp = g.PosMatrixStackPointer;
         proj_sp = g.ProjMatrixStackPointer;
@@ -1328,6 +1332,18 @@ struct Matrices {
     INLINE void keep(const Entry& e) {
         kept[count++] = e;
         if (count == kKept) work();
+    }
+    void apply(u32 cmd, s32* m) {
+        switch (cmd) {
+        case 0x15: identity(m); break;
+        case 0x16: copy_matrix(m, params); break;
+        case 0x17: load4x3(m, params); break;
+        case 0x18: mult4x4(m, params); break;
+        case 0x19: mult4x3(m, params); break;
+        case 0x1A: mult3x3(m, params); break;
+        case 0x1B: scale(m, params); break;
+        case 0x1C: translate(m, params); break;
+        }
     }
     void one(u32 cmd, s32 v) {
         const u32 need = kParams[cmd];
@@ -1353,19 +1369,16 @@ struct Matrices {
                 if (cmd == 0x11) i = pos_sp, pos_sp = (pos_sp + 1) & 0x3F;
                 else if (cmd == 0x12) i = pos_sp = (pos_sp - (s32(u32(v) << 26) >> 26)) & 0x3F;
                 at = pos_stack[i & 0x1F];
+                if (cmd & 1) copy_matrix(vec_stack[i & 0x1F], vec);
+                else copy_matrix(vec, vec_stack[i & 0x1F]);
             }
             if (cmd & 1) copy_matrix(at, m);
             else copy_matrix(m, at);
             break;
         }
-        case 0x15: identity(m); break;
-        case 0x16: copy_matrix(m, params); break;
-        case 0x17: load4x3(m, params); break;
-        case 0x18: mult4x4(m, params); break;
-        case 0x19: mult4x3(m, params); break;
-        case 0x1A: mult3x3(m, params); break;
-        case 0x1B: scale(m, params); break;
-        case 0x1C: translate(m, params); break;
+        default:
+            apply(cmd, m);
+            if (mode == 2 && cmd != 0x1B) apply(cmd, vec);  // (a scale leaves the vector matrix as it is)
         }
     }
     void work() {
@@ -1421,7 +1434,11 @@ void start_thread() {
 
 void meet(GPU3D& g) {
     if (!shade.valid) return;
-    if (g_threaded && g_ring->wait()) counts.waits++;
+    if (g_threaded) {
+        const auto t0 = std::chrono::steady_clock::now();
+        if (g_ring->wait()) counts.waits++;
+        counts.waits_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
+    }
     if (own.overflow) g.DispCnt |= 1 << 13;
     own.overflow = false;
 }
@@ -1536,15 +1553,21 @@ void set_instant(bool on, bool threaded) {
 void before_access(melonDS::NDS& n, u32 addr) {
     if (g_instant && addr - 0x04000604u < 0xA0) meet(n.GPU.GPU3D);
 }
-bool clip_matrix(melonDS::NDS& n, u32 addr, u32& v) {
-    if (addr - 0x04000640u >= 0x40 || !g_instant || !shade.valid || !matrices.known) return false;
-    v = u32(matrices.clip_matrix()[(addr & 0x3C) >> 2]);
+bool read_matrix(melonDS::NDS& n, u32 addr, u32& v) {
+    const u32 at = (addr - 0x04000640u) >> 2;  // (16 words the clip matrix, then 9 the vector one's)
+    if (at >= 25 || !g_instant || !shade.valid || !matrices.known) return false;
+    if (at < 16) {
+        v = u32(matrices.clip_matrix()[at]);
+    } else {
+        matrices.work();
+        v = u32(matrices.vec[(at - 16) / 3 * 4 + (at - 16) % 3]);
+    }
     counts.matrix_reads++;
 #ifdef PH_CHECK_CLIP
     GPU3D& g = n.GPU.GPU3D;
     meet(g);
     update_clip(g);
-    if (std::memcmp(g.ClipMatrix, matrices.clip, 64)) counts.matrix_wrong++;
+    if (std::memcmp(g.ClipMatrix, matrices.clip_matrix(), 64) || std::memcmp(g.VecMatrix, matrices.vec, 64)) counts.matrix_wrong++;
 #else
     (void)n;
 #endif

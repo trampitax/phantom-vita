@@ -159,7 +159,7 @@ using u32 = uint32_t;
     extern "C" u32 __wrap_##sym(melonDS::NDS* t, u32 a) { \
         Scope scope(bench::kIo9);                         \
         u32 v;                                            \
-        if (gx::clip_matrix(*t, a & ~3u, v)) return v;    \
+        if (gx::read_matrix(*t, a & ~3u, v)) return v;    \
         before_read(t, a);                                \
         return __real_##sym(t, a);                        \
     }

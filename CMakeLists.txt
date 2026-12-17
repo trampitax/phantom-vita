@@ -128,7 +128,7 @@ target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS3GPU11SetRendererEOS
 target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS3NDSC1EONS_7NDSArgsEiPv"
   "-Wl,--wrap=_ZN7melonDS3NDSC2EONS_7NDSArgsEiPv")
 # The echo's parts (src/arm9/echo.cpp).
-target_link_options(ph_bench PRIVATE "-Wl,--wrap=fn_main_0201e6b4")
+target_link_options(ph_bench PRIVATE "-Wl,--wrap=fn_main_0201e6b4" "-Wl,--wrap=fn_main_0201ede8")
 # The sword's button kept until the game looks (src/play/moves.cpp).
 target_link_options(ph_bench PRIVATE "-Wl,--wrap=ph_pad_slash")
 # The geometry engine on a thread of its own (src/gx/gx.cpp): the two meet before melonDS takes its state.

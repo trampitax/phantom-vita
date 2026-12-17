@@ -793,8 +793,8 @@ void* bench_thread(void* p) {
                       (unsigned long long)c.inside, (unsigned long long)c.clipped);
         report += line;
         if (a.gx_instant) {
-            std::snprintf(line, sizeof line, "geometry taking no time, %s; %llu waits for it; %llu words of the matrix read without (%llu wrong)\n",
-                          a.gx_instant >= 2 ? "on its own thread" : "in place", (unsigned long long)c.waits,
+            std::snprintf(line, sizeof line, "geometry taking no time, %s; %llu waits for it (%.1f ms); %llu words of the matrices read without (%llu wrong)\n",
+                          a.gx_instant >= 2 ? "on its own thread" : "in place", (unsigned long long)c.waits, double(c.waits_us) / 1000,
                           (unsigned long long)c.matrix_reads, (unsigned long long)c.matrix_wrong);
             report += line;
         }
@@ -810,11 +810,11 @@ void* bench_thread(void* p) {
     }
     if (a.spu_thread) {
         const spu::Counts& c = spu::counts;
-        char line[256];
+        char line[320];
         std::snprintf(line, sizeof line, "sound mix on its own thread: %llu of %llu mixes, %llu taken back (%.1f ms in all), %llu waited for (%.1f ms), %llu "
-                      "reads not foreseen\n", (unsigned long long)c.given, (unsigned long long)c.mixes,
+                      "reads not foreseen; %llu writes put by, %llu reads told\n", (unsigned long long)c.given, (unsigned long long)c.mixes,
                       (unsigned long long)c.taken_back, c.taken_back_us / 1000.0, (unsigned long long)c.waits,
-                      c.waits_us / 1000.0, (unsigned long long)c.unforeseen);
+                      c.waits_us / 1000.0, (unsigned long long)c.unforeseen, (unsigned long long)c.put_by, (unsigned long long)c.told);
         report += line;
     }
     report = head + a.describe() + sys_start + report + ui::report() +

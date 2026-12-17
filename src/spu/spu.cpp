@@ -526,6 +526,31 @@ void start_thread() {
 #endif
 }
 
+// The sound program's side while a mix is in hand: the channels' controls as they will be after it, and its writes.
+struct Program {
+    u32 cnt[16];
+    bool certain[16];  // (the mix does not end the sound, whatever it is)
+    int count = 0;
+    struct Write {
+        u32 addr, v;
+        int size;
+    } writes[256];
+
+    void look(const SPU& s, u32 cycles) {
+        const bool on = s.Cnt & (1 << 15);
+        for (int i = 0; i < 16; i++) {
+            const SPUChannel& c = s.Channels[i];
+            cnt[i] = c.Cnt;
+            const u32 repeat = (c.Cnt >> 27) & 3, type = (c.Cnt >> 29) & 3;
+            certain[i] = !on || !(c.Cnt >> 31) || repeat != 2 || type == 3 || c.Length + c.LoopPos < 16;
+            if (certain[i]) continue;
+            const s64 all = s64(c.LoopPos) + c.Length, end = type == 0 ? all : type == 1 ? all / 2 : all * 2;
+            const s64 steps = overflows(c.KeyOn ? c.TimerReload : c.Timer, c.TimerReload, cycles);
+            certain[i] = (c.KeyOn ? -3 : c.Pos) + steps + 2 < end;
+        }
+    }
+} program;
+
 // Gives the mix to the thread. False if it has to be done here.
 bool give(SPU& s, int batch, u32 cycles) {
     if (s.Cnt & (1 << 15)) {
@@ -534,6 +559,7 @@ bool give(SPU& s, int batch, u32 cycles) {
         for (SPUChannel& c : s.Channels)
             if (!copy_ahead(c, cycles * u32(batch))) return false;
     }
+    program.look(s, cycles * u32(batch));
     g_job = {&s, batch, cycles};
     g_state.store(kGiven);
     g_signal->post();
@@ -563,6 +589,29 @@ void mix(void* that, u32 cycles) {
     if (g_after) finish(), g_after(s);
 }
 
+void program_writes();
+
+// Whether the program need not wait for the mix in hand, if there is one.
+bool tell(u32 addr, u32& v) {
+    const u32 i = (addr >> 4) & 15;
+    if (addr - 0x04000400u >= 0x100 || (addr & 0xC) || g_state.load(std::memory_order_acquire) == kIdle || !program.certain[i]) return false;
+    v = program.cnt[i] >> (8 * (addr & 3));
+    counts.told++;
+    return true;
+}
+bool put_by(u32 addr, u32 v, int size) {
+    if (addr - 0x04000400u >= 0x100 || g_state.load(std::memory_order_acquire) == kIdle || program.count == int(std::size(program.writes)))
+        return false;
+    program.writes[program.count++] = {addr, v, size};
+    if (!(addr & 0xC)) {  // (SPUChannel::SetCnt)
+        u32& cnt = program.cnt[(addr >> 4) & 15];
+        const u32 at = 8 * (addr & 3), mask = (size == 4 ? ~0u : (1u << (8 * size)) - 1) << at;
+        cnt = ((cnt & ~mask) | (v << at & mask)) & 0xFF7F837F;
+    }
+    counts.put_by++;
+    return true;
+}
+
 }  // namespace
 
 void finish() {
@@ -579,6 +628,7 @@ void finish() {
         written.count = 0;
         for (int i = 0; i < count; i++) g_job.spu->NDS.ARM7Write32(written.at[i], written.word[i]);
     }
+    if (program.count) program_writes();
 }
 
 void install(melonDS::NDS& n, bool ours, bool threaded, void (*after)(SPU&)) {
@@ -599,12 +649,28 @@ void install(melonDS::NDS& n, bool ours, bool threaded, void (*after)(SPU&)) {
         spu::finish();                              \
         return __real_##sym args;                   \
     }
-AFTER_MIX(uint8_t, _ZN7melonDS3SPU5Read8Ej, (melonDS::SPU* s, uint32_t a), (s, a))
-AFTER_MIX(uint16_t, _ZN7melonDS3SPU6Read16Ej, (melonDS::SPU* s, uint32_t a), (s, a))
-AFTER_MIX(uint32_t, _ZN7melonDS3SPU6Read32Ej, (melonDS::SPU* s, uint32_t a), (s, a))
-AFTER_MIX(void, _ZN7melonDS3SPU6Write8Ejh, (melonDS::SPU* s, uint32_t a, uint8_t v), (s, a, v))
-AFTER_MIX(void, _ZN7melonDS3SPU7Write16Ejt, (melonDS::SPU* s, uint32_t a, uint16_t v), (s, a, v))
-AFTER_MIX(void, _ZN7melonDS3SPU7Write32Ejj, (melonDS::SPU* s, uint32_t a, uint32_t v), (s, a, v))
+// The sound program's reads and writes of the registers, which need not always wait.
+#define PROGRAM_READ(type, sym)                                             \
+    extern "C" type __real_##sym(melonDS::SPU* s, uint32_t a);              \
+    extern "C" type __wrap_##sym(melonDS::SPU* s, uint32_t a) {             \
+        uint32_t v;                                                         \
+        if (spu::tell(a, v)) return type(v);                                \
+        spu::finish();                                                      \
+        return __real_##sym(s, a);                                          \
+    }
+#define PROGRAM_WRITE(type, sym)                                            \
+    extern "C" void __real_##sym(melonDS::SPU* s, uint32_t a, type v);      \
+    extern "C" void __wrap_##sym(melonDS::SPU* s, uint32_t a, type v) {     \
+        if (spu::put_by(a, v, sizeof v)) return;                            \
+        spu::finish();                                                      \
+        __real_##sym(s, a, v);                                              \
+    }
+PROGRAM_READ(uint8_t, _ZN7melonDS3SPU5Read8Ej)
+PROGRAM_READ(uint16_t, _ZN7melonDS3SPU6Read16Ej)
+PROGRAM_READ(uint32_t, _ZN7melonDS3SPU6Read32Ej)
+PROGRAM_WRITE(uint8_t, _ZN7melonDS3SPU6Write8Ejh)
+PROGRAM_WRITE(uint16_t, _ZN7melonDS3SPU7Write16Ejt)
+PROGRAM_WRITE(uint32_t, _ZN7melonDS3SPU7Write32Ejj)
 AFTER_MIX(void, _ZN7melonDS3SPU11SetPowerCntEj, (melonDS::SPU* s, uint32_t v), (s, v))
 AFTER_MIX(void, _ZN7melonDS3SPU7SetBiasEt, (melonDS::SPU* s, uint16_t v), (s, v))
 AFTER_MIX(void, _ZN7melonDS3SPU5ResetEv, (melonDS::SPU* s), (s))
@@ -613,3 +679,18 @@ AFTER_MIX(void, _ZN7melonDS3SPU11DoSavestateEPNS_9SavestateE, (melonDS::SPU* s, 
 AFTER_MIX(int, _ZNK7melonDS3SPU13GetOutputSizeEv, (const melonDS::SPU* s), (s))
 AFTER_MIX(int, _ZN7melonDS3SPU10ReadOutputEPsi, (melonDS::SPU* s, int16_t* to, int n), (s, to, n))
 AFTER_MIX(void, _ZN7melonDS3SPUD1Ev, (melonDS::SPU* s), (s))
+
+namespace spu {
+namespace {
+void program_writes() {
+    const int count = program.count;
+    program.count = 0;
+    for (int i = 0; i < count; i++) {
+        const Program::Write& w = program.writes[i];
+        if (w.size == 1) __real__ZN7melonDS3SPU6Write8Ejh(g_job.spu, w.addr, uint8_t(w.v));
+        else if (w.size == 2) __real__ZN7melonDS3SPU7Write16Ejt(g_job.spu, w.addr, uint16_t(w.v));
+        else __real__ZN7melonDS3SPU7Write32Ejj(g_job.spu, w.addr, w.v);
+    }
+}
+}  // namespace
+}  // namespace spu

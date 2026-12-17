@@ -40,9 +40,9 @@ void sync(melonDS::GPU3D& g);
 // Before melonDS's code reads one of the engine's registers, and before it writes GXSTAT or the 1-dot depth.
 void before_access(melonDS::NDS& n, uint32_t addr);
 void before_status_write(melonDS::NDS& n);
-// The clip matrix's words, if `addr` (a multiple of 4) is one: from the emulation's own copy, without waiting for the thread.
+// The clip matrix's words and the vector matrix's, if `addr` (a multiple of 4) is one: from the emulation's own copy, without waiting for the thread.
 // (Built with PH_CHECK_CLIP, each read waits all the same and the two are compared.)
-bool clip_matrix(melonDS::NDS& n, uint32_t addr, uint32_t& v);
+bool read_matrix(melonDS::NDS& n, uint32_t addr, uint32_t& v);
 
 // What GPU3D::Run does. False, and nothing done: one of upstream's additions is on, which only melonDS's code knows.
 bool run(melonDS::GPU3D& g);
@@ -70,7 +70,8 @@ struct Counts {
     uint64_t runs = 0, stall_runs = 0, theirs = 0;  // with words in the stall queue; left to melonDS's ExecuteCommand
     uint64_t polygons = 0, outside = 0, culled = 0, inside = 0, clipped = 0;
     uint64_t waits = 0;  // of the emulation for the geometry thread
-    uint64_t matrix_reads = 0, matrix_wrong = 0;  // words of the clip matrix read; unlike the thread's (PH_CHECK_CLIP)
+    uint64_t waits_us = 0;  // what its waits took of the emulation
+    uint64_t matrix_reads = 0, matrix_wrong = 0;  // words of the clip and vector matrices read; unlike the thread's (PH_CHECK_CLIP)
 };
 extern Counts counts;
 
