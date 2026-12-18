@@ -853,6 +853,8 @@ against a village's 4.65. What it has more of, and what was done:
 - The waves, worked out in overlay 15 (`fn_ov015_02129838`, 160 us a refresh on the PC): as they were. Its mesh's inner loop
   (`fn_ov015_0212a700`, ~1200 vertices) in native code could give 1 to 2 ms a picture on the Vita.
 - On the Vita (play-14): the sea at 80% (median of the seconds; 74% before), Cannon Island 92% (90%), the Isle of Ember 91 to 93%.
+- On the Vita (play-17, play-18): the sea at 75 to 78% (median of the seconds), the Temple of Fire 87 to 100% by map. Map 2 falls to 73% in one
+  corner (x -4 to -7, z 13 to 15; the refresh that draws goes from 33 to 47 ms), not looked into.
 
 **Save states** (`play/keeper.cpp`, `PlayHost::states`). The engine's (upstream's savestate.cpp): 5 MB each; one made on the Vita should load on the PC (to be seen).
 Taking one needs 24 + ~32 MB for a moment and loading one 24 + ~52: asked of the heap first (256 MB now, 240 before), and refused if there is no room.
