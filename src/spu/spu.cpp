@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdio>
 #include <thread>
+#include <utility>
 
 namespace melonDS {
 extern int FfccSpuBatch;  // (upstream's patched SPU.cpp: output samples per event)
@@ -101,7 +102,7 @@ INLINE bool next_burst(const SPUChannel& c, u32 offset, Burst& b) {
 }
 
 // The bursts a mix may come to read, copied from memory beforehand, for the thread.
-constexpr int kBursts = 48;
+constexpr int kBursts = 96;
 struct Copied {
     int count, used;
     u32 words[kBursts * 4];
@@ -490,7 +491,12 @@ struct {
     SPU* spu;
     int batch;
     u32 cycles;
+    bool captures;
 } g_job;
+// Samples owed: their event came with the mix before them still in hand, and nothing in between that they depend on. They go
+// with the next mix that is given, or are made by whoever needs them (finish).
+constexpr int kMostOwed = 96;
+int g_owed = 0;
 
 // The mix that was given, if nobody has begun it.
 bool begin_job() {
@@ -559,8 +565,8 @@ bool give(SPU& s, int batch, u32 cycles) {
         for (SPUChannel& c : s.Channels)
             if (!copy_ahead(c, cycles * u32(batch))) return false;
     }
-    program.look(s, cycles * u32(batch));
-    g_job = {&s, batch, cycles};
+    program.look(s, cycles * u32(batch + kMostOwed));
+    g_job = {&s, batch, cycles, (s.Cnt & (1 << 15)) && ((s.Capture[0].Cnt | s.Capture[1].Cnt) & 0x80)};
     g_state.store(kGiven);
     g_signal->post();
     counts.given++;
@@ -568,18 +574,26 @@ bool give(SPU& s, int batch, u32 cycles) {
 }
 
 void mix(void* that, u32 cycles) {
-    finish();
     SPU& s = *static_cast<SPU*>(that);
     melonDS::NDS& n = s.NDS;
     const int batch = std::max(melonDS::FfccSpuBatch, 1);
     const bool known = g_ours && s.Channels[0].InterpType == melonDS::AudioInterpolation::None && n.ConsoleType == 0;
     if (!known) {  // (or interpolated, or the DSi's)
+        finish();
         s.Mix(cycles);
         if (g_after) g_after(s);
         return;
     }
     counts.mixes++;
-    if (!g_threaded || !give(s, batch, cycles)) mix_all(s, batch, cycles);
+    if (g_state.load(std::memory_order_acquire) != kIdle && g_job.spu == &s && g_job.cycles == cycles && !g_job.captures &&
+        !program.count && g_owed + batch <= kMostOwed) {
+        g_owed += batch;
+        counts.owed++;
+    } else {
+        settle();
+        const int all = std::exchange(g_owed, 0) + batch;
+        if (!g_threaded || !give(s, all, cycles)) mix_all(s, all, cycles);
+    }
     if (n.Mic.OpenMask) {
         for (int i = 0; i < batch; i++) n.Mic.Advance(cycles << 1);
     } else {
@@ -600,7 +614,8 @@ bool tell(u32 addr, u32& v) {
     return true;
 }
 bool put_by(u32 addr, u32 v, int size) {
-    if (addr - 0x04000400u >= 0x100 || g_state.load(std::memory_order_acquire) == kIdle || program.count == int(std::size(program.writes)))
+    if (addr - 0x04000400u >= 0x100 || g_state.load(std::memory_order_acquire) == kIdle || g_owed ||
+        program.count == int(std::size(program.writes)))
         return false;
     program.writes[program.count++] = {addr, v, size};
     if (!(addr & 0xC)) {  // (SPUChannel::SetCnt)
@@ -614,7 +629,7 @@ bool put_by(u32 addr, u32 v, int size) {
 
 }  // namespace
 
-void finish() {
+void settle() {
     if (g_state.load(std::memory_order_acquire) != kIdle) {
         const auto t0 = std::chrono::steady_clock::now();
         const bool ours = begin_job();
@@ -629,6 +644,15 @@ void finish() {
         for (int i = 0; i < count; i++) g_job.spu->NDS.ARM7Write32(written.at[i], written.word[i]);
     }
     if (program.count) program_writes();
+}
+
+void finish_recorded() {
+    if (g_job.captures) finish();
+}
+
+void finish() {
+    settle();
+    if (g_owed) mix_all(*g_job.spu, std::exchange(g_owed, 0), g_job.cycles);
 }
 
 void install(melonDS::NDS& n, bool ours, bool threaded, void (*after)(SPU&)) {
@@ -676,8 +700,11 @@ AFTER_MIX(void, _ZN7melonDS3SPU7SetBiasEt, (melonDS::SPU* s, uint16_t v), (s, v)
 AFTER_MIX(void, _ZN7melonDS3SPU5ResetEv, (melonDS::SPU* s), (s))
 AFTER_MIX(void, _ZN7melonDS3SPU4StopEv, (melonDS::SPU* s), (s))
 AFTER_MIX(void, _ZN7melonDS3SPU11DoSavestateEPNS_9SavestateE, (melonDS::SPU* s, melonDS::Savestate* f), (s, f))
-AFTER_MIX(int, _ZNK7melonDS3SPU13GetOutputSizeEv, (const melonDS::SPU* s), (s))
-AFTER_MIX(int, _ZN7melonDS3SPU10ReadOutputEPsi, (melonDS::SPU* s, int16_t* to, int n), (s, to, n))
+// (What comes out is taken each refresh: what is owed is in the next one's.)
+extern "C" int __real__ZNK7melonDS3SPU13GetOutputSizeEv(const melonDS::SPU* s);
+extern "C" int __wrap__ZNK7melonDS3SPU13GetOutputSizeEv(const melonDS::SPU* s) { return spu::settle(), __real__ZNK7melonDS3SPU13GetOutputSizeEv(s); }
+extern "C" int __real__ZN7melonDS3SPU10ReadOutputEPsi(melonDS::SPU* s, int16_t* to, int n);
+extern "C" int __wrap__ZN7melonDS3SPU10ReadOutputEPsi(melonDS::SPU* s, int16_t* to, int n) { return spu::settle(), __real__ZN7melonDS3SPU10ReadOutputEPsi(s, to, n); }
 AFTER_MIX(void, _ZN7melonDS3SPUD1Ev, (melonDS::SPU* s), (s))
 
 namespace spu {

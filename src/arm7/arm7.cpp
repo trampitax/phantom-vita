@@ -61,21 +61,27 @@ void run(Machine& m) {
             c.R[15] += 2;
             c.theirs(nds.ARM7Read16(pc));
         } else {
-            const u32 pc = c.R[15] - 4;
-            const Entry at = g_use && !c.changed ? g_at[slot(pc)] : Entry{};
-            bool done = false;
+            u32 pc = c.R[15] - 4;
+            Entry at = g_use && !c.changed ? g_at[slot(pc)] : Entry{};
             if (at.piece && c.code_n == 1 && c.code_s == 1 && !c.code_main) {
+                // From piece to piece, for as long as they have something for where the last one left. (They never go over to
+                // Thumb, and whatever has a piece has all timings 1.)
                 State s{c.cpsr, 0, c.left, c.code_at};
-                c.changed = kPieces[at.piece - 1].run(m, s, at.entry);
-                done = c.changed || s.left != c.left;
-                if (done) {
+                do {
+                    const s32 before = s.left;
+                    c.changed = kPieces[at.piece - 1].run(m, s, at.entry);
+                    if (s.left == before) break;  // (the interpreter's, or `changed`)
+                    at = g_at[slot(c.R[15] - 4)];
+                } while (!c.changed && s.left > 0 && at.piece);
+                if (c.changed || s.left != c.left) {
                     c.cpsr = s.cpsr, c.cycles = s.cycles, c.left = s.left, c.code_at = s.code_at;
                     c.load_timings();
                     c.code_region = ~0u;
-                    if (!c.changed) continue;
+                    if (!c.changed && c.left <= 0) break;
+                    pc = c.R[15] - 4;
                 }
             }
-            if (!done) {
+            if (!c.changed) {
                 c.R[15] = pc + 8;
                 if (__builtin_expect(pc >> 23 != c.code_region, 0)) c.find_code(pc);
                 const u32 i = __builtin_expect(c.code != nullptr, 1) ? load<u32>(c.code + (pc & c.code_mask))

@@ -51,6 +51,9 @@ bool run(melonDS::GPU3D& g);
 inline bool is_command(uint32_t addr) { return addr - 0x04000400u < 0x1CCu; }
 // What NDS::ARM9Write32 does for one.
 void write(melonDS::NDS& n, uint32_t addr, uint32_t val);
+// The same, if the engine takes the word at once and nothing else has anything to see to because of it, which is nearly always. False:
+// not done.
+bool write_now(melonDS::NDS& n, uint32_t addr, uint32_t val);
 
 // What DMA::Run does for one that feeds the FIFO from main RAM (nine words in ten come this way): all but its last
 // word without the general memory functions. False, and nothing done, for any other.

@@ -1635,6 +1635,48 @@ bool run(GPU3D& g) {
     return true;
 }
 
+bool write_now(melonDS::NDS& n, u32 addr, u32 val) {
+    GPU3D& g = n.GPU.GPU3D;
+    if (!g_instant || !shade.valid || !g.GeometryEnabled || g.FlushRequest || !g.CmdPIPE.IsEmpty()) return false;
+    // (its interrupt at a queue half empty, or empty: raised already, as the game leaves it, it stays so)
+    const u32 irq = g.GXStat >> 30;
+    if (irq && (irq == 3 || !(n.IF[0] >> melonDS::IRQ_GXFIFO & 1))) return false;
+    const auto give = [&g](u32 cmd, u32 v) {
+        Entry e;
+        e._contents = u64(cmd) << 32 | v;
+        feed(g, e);
+    };
+    const u32 cmd = (addr - 0x04000400u) >> 2;
+    if (cmd >= 0x10) {
+        if (cmd >= 0x50) return false;
+        give(cmd, val);
+        return true;
+    }
+    // Packed, as in write(): no command from 0x50 on (the end of a list, the tests) in the word of them.
+    const u32 word = g.NumCommands == 0 ? val : g.CurCommand;
+    if ((word | (word + 0x30303030u)) & 0x80808080u) return false;
+    if (g.NumCommands == 0) {
+        g.NumCommands = 4;
+        g.CurCommand = val;
+        g.ParamCount = 0;
+        g.TotalParams = kParams[val & 0xFF];
+        if (g.TotalParams > 0) return true;
+    } else {
+        g.ParamCount++;
+    }
+    for (;;) {
+        if ((g.CurCommand & 0xFF) || (g.NumCommands == 4 && g.CurCommand == 0)) give(g.CurCommand & 0xFF, val);
+        if (g.ParamCount >= g.TotalParams) {
+            g.CurCommand >>= 8;
+            if (--g.NumCommands == 0) break;
+            g.ParamCount = 0;
+            g.TotalParams = kParams[g.CurCommand & 0xFF];
+        }
+        if (g.ParamCount < g.TotalParams) break;
+    }
+    return true;
+}
+
 void write(melonDS::NDS& n, u32 addr, u32 val) {
     GPU3D& g = n.GPU.GPU3D;
     if (!g.GeometryEnabled) return;

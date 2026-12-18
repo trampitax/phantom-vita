@@ -117,6 +117,7 @@ uint32_t read16(NtrCpu* c, uint32_t a) {
 
 void write32(NtrCpu* c, uint32_t a, uint32_t v) {
     melonDS::NDS* n = running();
+    if (n && a - 0x04000400u < 0x200 && !(n->CPUStop & (melonDS::CPUStop_DMA9 | melonDS::CPUStop_GXStall)) && write_now(*n, a, v)) return;
     // (a word can hold four commands; one that finds the FIFO full stalls the ARM9, which is the runtime's to see to)
     if (!is_command(a) || !n || n->GPU.GPU3D.CmdFIFO.Level() > 250 ||
         (n->CPUStop & (melonDS::CPUStop_DMA9 | melonDS::CPUStop_GXStall))) {

@@ -127,10 +127,9 @@ struct Core {
     s32 cycles, left;
     u32 code_at;
     bool changed = false;  // an access may have raised an IRQ, halted the CPU or moved the target
-    // kCompiled: R[15], which is only stored on the way out; an access was outside the WRAM (more cycles than foreseen);
-    // and the flags, each by itself (N and V: bit 31; Z: zero; C: 0 or 1), so that those nobody reads cost nothing.
+    // kCompiled: R[15], which is only stored on the way out; and the flags, each by itself (N and V: bit 31; Z: zero; C: 0 or 1),
+    // so that those nobody reads cost nothing.
     u32 pc8 = 0;
-    bool far = false;
     u32 fn = 0, fz = 0, fc = 0, fv = 0;
 
     // the code's timings (ARM::CodeCycles: of the last jump's target, as melonDS takes them), for ARM instructions
@@ -267,7 +266,6 @@ struct Core {
             }
             R[15] = pc8;  // (melonDS looks at it)
             const u64 f = m.template other_load<T>(addr, left, cpsr, kind);
-            far = true;
             changed = f >> 63;
             cycles += s32(u32(f >> 32) & 0x7FFFFFFF);
             return u32(f);
@@ -287,7 +285,6 @@ struct Core {
             }
             R[15] = pc8;
             const u32 f = m.template other_store<T>(addr, v, left, cpsr, kind);
-            far = true;
             changed = f >> 31;
             cycles += s32(f & 0x7FFFFFFF);
             return;
@@ -685,8 +682,8 @@ struct Core {
 
 // ---- the compiled program ----
 
-// Runs from its entry number `entry` on, up to where it knows no further, or cannot finish a block of instructions within
-// the slice: the interpreter goes on from there, with one instruction at least if nothing was done. True: an instruction
+// Runs from its entry number `entry` on, up to where it knows no further, or the slice is over (by some tens of cycles at most,
+// the rest of a block of instructions): the interpreter goes on from there, with one instruction at least if nothing was done. True: an instruction
 // left `changed` set: what follows one is still to be done, its cycles too.
 using Block = bool (*)(Machine& m, State& s, u32 entry);
 

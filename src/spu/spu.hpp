@@ -28,16 +28,21 @@ namespace spu {
 //
 // Not so the game's sound program, which looks at the channels and sets them while a mix is in hand: what it writes is put by
 // until the mix is done, and it is told a channel's control as it will be then, if that can be said beforehand (the mix changes
-// nothing of it but the bit that a sound has ended).
+// nothing of it but the bit that a sound has ended). And a mix that comes with the one before still in hand, the program having
+// written nothing since, is not waited for either: it is made together with the next.
 void install(melonDS::NDS& n, bool ours, bool threaded, void (*after)(melonDS::SPU&));
 
-// Until the mix that was given to the thread is done.
+// Until the mix that was given to the thread is done, and the program's writes after it; and what is owed too.
+void settle();
 void finish();
+// The same, if what the capture units record may be in it.
+void finish_recorded();
 
 struct Counts {
     uint64_t mixes = 0, given = 0;       // of them, given to the thread
     uint64_t taken_back = 0, waits = 0;  // not begun when needed; begun and not done yet
     uint64_t taken_back_us = 0, waits_us = 0;  // what those two took of the emulation
+    uint64_t owed = 0;                   // left for the next one
     uint64_t put_by = 0, told = 0;       // writes put by, and reads answered, with a mix in hand
     uint64_t unforeseen = 0;             // reads of memory the copy had not foreseen (should be none)
 };

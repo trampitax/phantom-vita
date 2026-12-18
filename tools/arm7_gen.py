@@ -27,18 +27,18 @@ using C = Core<true>;
 #define ENTER C c(m, s); switch (entry) {
 #define ENTERED default: __builtin_unreachable(); }
 #define LEAVE out: c.give(s); return false; changed: c.give(s); return true;
-// A block's start: only with time for all of it but its last instruction, `most` cycles at the worst.
-#define BLOCK(at, most) c.pc8 = at + 4; if (__builtin_expect(c.left <= most, 0)) goto out;
+// A block's start: with any time left all of it is done, and what it goes over (some tens of cycles) is the next slice's.
+// (Stopping at the very instruction, as melonDS does, left a few to the interpreter at the end of every slice: as much work
+// as the rest of the slice.)
+#define BLOCK(at) c.pc8 = at + 4; if (__builtin_expect(c.left <= 0, 0)) goto out;
 #define TIME c.left -= c.cycles; c.cycles = 0
 // What is not for us (nothing done yet) is the interpreter's.
 // (`mask`: the bits that say what kind of instruction it is)
 #define DO(at, i, mask) if (__builtin_expect(!c.arm_as<i & mask, mask>(i), 0)) { c.pc8 = at + 4; goto out; }
-// In registers only; with memory (`rest`: the cycles still to come in the block, should these be more than foreseen) or
-// the CPSR; and those that jump: to a place here, or away.
+// In registers only; with memory or the CPSR; and those that jump: to a place here, or away.
 #define OP(at, i, mask) c.pc8 = at + 8; if (c.passes(i >> 28)) { DO(at, i, mask) } else c.cycles += 1; TIME;
-#define MEM(at, i, mask, rest) c.pc8 = at + 8; c.far = false; \
-    if (c.passes(i >> 28)) { DO(at, i, mask) if (__builtin_expect(c.changed, 0)) goto changed; } else c.cycles += 1; TIME; \
-    if (__builtin_expect(c.far, 0) && c.left <= rest) goto out;
+#define MEM(at, i, mask) c.pc8 = at + 8; \
+    if (c.passes(i >> 28)) { DO(at, i, mask) if (__builtin_expect(c.changed, 0)) goto changed; } else c.cycles += 1; TIME;
 #define GOTO(at, i, mask, to) c.pc8 = at + 8; if (c.passes(i >> 28)) { DO(at, i, mask) TIME; goto to; } else c.cycles += 1; TIME;
 #define AWAY(at, i, mask) c.pc8 = at + 8; c.changed = false; \
     if (c.passes(i >> 28)) { DO(at, i, mask) if (c.changed) goto changed; TIME; goto out; } else c.cycles += 1; TIME;
@@ -271,7 +271,7 @@ def most_cycles(i):
     return 2 if op == 0 and i & 0x10 else 1
 
 
-BLOCK_CYCLES = 24  # a block longer than this is cut: what does not fit in a slice is interpreted
+BLOCK_CYCLES = 24  # a block longer than this is cut: how far a slice may be overrun
 
 
 def emit(code, group, table):
@@ -279,23 +279,13 @@ def emit(code, group, table):
     inside = set(group)
     starts = {a for a in group if a in code.entries or a - 4 not in inside or code.seen[a - 4] in ('goto', 'call', 'away')}
     starts |= {b for a, b in code.joins if b in inside and (b != a + 4 or code.seen[a] == 'goto')}
-    rest, start, total = {}, None, 0   # the blocks, and what is left of each after each instruction
-    blocks = []
+    total = 0
     for a in group:
         if a not in starts and total + most_cycles(code.word[a]) > BLOCK_CYCLES:
             starts.add(a)
         if a in starts:
-            blocks.append([])
             total = 0
-        blocks[-1].append(a)
         total += most_cycles(code.word[a])
-    for block in blocks:
-        left = 0
-        for a, after in zip(reversed(block), [None] + block[:0:-1]):
-            if after is not None and after != block[-1]:
-                left += most_cycles(code.word[after])
-            rest[a] = left
-    first = {block[0]: rest[block[0]] + (most_cycles(code.word[block[0]]) if len(block) > 1 else 0) for block in blocks}
     entries = sorted(starts)
     n = f'{group[0]:08x}'
     table.append(n)
@@ -306,13 +296,13 @@ def emit(code, group, table):
         i = code.word[a]
         kind, on, _ = code.kind(i)
         if a in starts:
-            text.append(f'L{a:08x}:\n    BLOCK(0x{a:08X}u, {first[a]})\n')
+            text.append(f'L{a:08x}:\n    BLOCK(0x{a:08X}u)\n')
         mask = 0x0FF000F0 if (i >> 25) & 7 in (0, 3) else 0x0FF00000 if (i >> 25) & 7 != 5 else 0x0F000000
         arg = f'0x{a:08X}u, 0x{i:08X}u, 0x{mask:08X}u'
         if kind == 'op':
             text.append(f'    OP({arg})\n')
         elif kind == 'mem':
-            text.append(f'    MEM({arg}, {rest[a]})\n')
+            text.append(f'    MEM({arg})\n')
         else:
             to = None
             if kind in ('goto', 'call'):

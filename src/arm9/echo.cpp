@@ -26,6 +26,6 @@ extern "C" void __wrap_fn_main_0201e6b4(NtrCpu* c) {
 // What the library calls at each part recorded: what the mixing thread recorded is to be in memory by then (src/spu/spu.hpp).
 extern "C" void __real_fn_main_0201ede8(NtrCpu* c);
 extern "C" void __wrap_fn_main_0201ede8(NtrCpu* c) {
-    spu::finish();
+    spu::finish_recorded();
     __real_fn_main_0201ede8(c);
 }
