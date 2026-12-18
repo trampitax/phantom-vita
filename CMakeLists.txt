@@ -223,8 +223,14 @@ if(VITA)
   vita_create_vpk(ph_bench.vpk PHVB00001 ph_bench.self VERSION 01.00 NAME "PH bench")
   set(VITA_MKSFOEX_FLAGS "${PH_SFO}")
   file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/play.txt "play\n")
+  set(PH_SYS ${CMAKE_CURRENT_SOURCE_DIR}/vita/sce_sys)
   vita_create_vpk(phantom.vpk PHVT00001 ph_bench.self VERSION 01.00 NAME "Phantom Hourglass"
-    FILE ${CMAKE_CURRENT_BINARY_DIR}/play.txt play.txt)
+    FILE ${CMAKE_CURRENT_BINARY_DIR}/play.txt play.txt
+    # Its pictures: from art/, by tools/vita_png.py.
+    FILE ${PH_SYS}/icon0.png sce_sys/icon0.png
+    FILE ${PH_SYS}/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
+    FILE ${PH_SYS}/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
+    FILE ${PH_SYS}/livearea/contents/template.xml sce_sys/livearea/contents/template.xml)
 endif()
 
 if(NOT VITA)
