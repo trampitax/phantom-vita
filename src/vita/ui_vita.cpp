@@ -158,7 +158,7 @@ void centred(int y, int scale, uint32_t c, const char* s) { text((kW - int(std::
 
 void draw_loading(int) {
     fill(0, 0, kW, kH, kBg);
-    centred(150, 5, kAccent, "Phantom Hourglass");
+    centred(150, 5, kAccent, "Phantom Vita");
     centred(400, 2, kText, loading_spanish ? "Cargando..." : "Loading...");
 }
 

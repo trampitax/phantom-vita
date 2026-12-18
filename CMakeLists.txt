@@ -224,7 +224,7 @@ if(VITA)
   set(VITA_MKSFOEX_FLAGS "${PH_SFO}")
   file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/play.txt "play\n")
   set(PH_SYS ${CMAKE_CURRENT_SOURCE_DIR}/vita/sce_sys)
-  vita_create_vpk(phantom.vpk PHVT00001 ph_bench.self VERSION 01.00 NAME "Phantom Hourglass"
+  vita_create_vpk(phantom.vpk PHVT00001 ph_bench.self VERSION 01.01 NAME "Phantom Vita"
     FILE ${CMAKE_CURRENT_BINARY_DIR}/play.txt play.txt
     # Its pictures: from art/, by tools/vita_png.py.
     FILE ${PH_SYS}/icon0.png sce_sys/icon0.png
