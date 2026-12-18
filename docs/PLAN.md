@@ -887,6 +887,10 @@ the side. Tried on the PC, save the cannon (the save has none yet).
 
 Kept so a fault that comes back is recognised. Runs are the bench's (`logs/results/`).
 
+**The bubble's background missing, with its files right.** The first version installed had none, and installing over it did not bring it, not even
+with the version and the LiveArea's `content-rev` raised. What did: deleting the bubble, restarting the console and installing again. The game's
+folder in `ux0:data` is not the application's, and stays.
+
 **A blue rectangle (or band) flashing on the bottom screen** (runs 17, 17.2; again 20.2 to 23). The bottom screen
 holds the 3D; blue is its clear colour. Cause: melonDS's threaded software 3D hands over lines it has not drawn yet.
 Its waits count semaphore posts: `SoftRenderer3D::FinishRendering` (VCOUNT 192) skips its wait on a frame with
