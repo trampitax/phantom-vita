@@ -798,8 +798,9 @@ void* bench_thread(void* p) {
                           (unsigned long long)c.matrix_reads, (unsigned long long)c.matrix_wrong);
             report += line;
         }
-        std::snprintf(line, sizeof line, "waits: %llu loops cut short, %llu turns not taken\n",
-                      (unsigned long long)gx::bus_counts.waits, (unsigned long long)gx::bus_counts.turns);
+        std::snprintf(line, sizeof line, "waits: %llu loops cut short, %llu turns not taken; %llu divisions and square roots\n",
+                      (unsigned long long)gx::bus_counts.waits, (unsigned long long)gx::bus_counts.turns,
+                      (unsigned long long)gx::bus_counts.maths);
         report += line;
     }
     if (a.arm7_fast && a.arm7_compiled) {

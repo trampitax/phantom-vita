@@ -850,11 +850,27 @@ against a village's 4.65. What it has more of, and what was done:
   answers those too now (`gx::read_matrix`): 1341 waits become 21. Checked against melonDS's at 1.25 million words: none wrong (`PH_CHECK_CLIP`).
 - Waits for the sound's mix: more channels play. While a mix is in hand the sound program's register writes are put by, in order, and its reads of
   a channel's control are answered when the answer is certain (`src/spu`). The sound is the same byte by byte in two sea runs and one of the temple.
-- The waves, worked out in overlay 15 (`fn_ov015_02129838`, 160 us a refresh on the PC): as they were. Its mesh's inner loop
-  (`fn_ov015_0212a700`, ~1200 vertices) in native code could give 1 to 2 ms a picture on the Vita.
+- The waves, worked out in overlay 15 (`fn_ov015_02129838`, 160 us a refresh on the PC): as they were then (see below).
 - On the Vita (play-14): the sea at 80% (median of the seconds; 74% before), Cannon Island 92% (90%), the Isle of Ember 91 to 93%.
 - On the Vita (play-17, play-18): the sea at 75 to 78% (median of the seconds), the Temple of Fire 87 to 100% by map. Map 2 falls to 73% in one
   corner (x -4 to -7, z 13 to 15; the refresh that draws goes from 33 to 47 ms), not looked into.
+
+**The sea again (after play-18).** Counted in instructions on the PC (a sample every 250,000 of them, between two refreshes of the same run; the
+clock there is mostly WSL's thread wake-ups): 15.8 million a picture (three refreshes) in the emulation's thread at sea, 11.1 on land, the sound's mix apart.
+Of the sea's, 5.3 were the ARM7's, with more sounds to look after, and only 1.5 the waves.
+- The ARM7's compiled blocks stopped short of a slice's end, and the interpreter did the rest one by one: 8300 instructions a picture, as dear as all
+  the compiled ones. Now a block that has begun is finished, some tens of cycles past the end. And the pieces follow one another without the interpreter's
+  state being put back between them.
+- On the Vita 42% of the mixes were waited for, 0.14 ms each (play-15). By what the PC shows, two in three are first needed by the next mix, which comes
+  too soon when the game is idle. Such a one is now left for the next (`owed`, `src/spu`), up to 96 samples. The sound is the same, byte by byte.
+- The game's single writes to the geometry engine, ~9000 a picture at sea, took the long way because of an interrupt raised already: `gx::write_now`.
+- The sea's mesh in native code (`src/arm9/waves.cpp`), a strip at a time; `tools/arm9_opt.py` puts the call into the game's loop.
+- The DS's divider and square root, waited for ~480 times a picture at sea: each wait stopped the CPU's run for the scheduler to bring the result. Now
+  the result is worked out when it is asked for (`src/gx/bus.cpp`, with `skip_waits`).
+- The 3D pictures are the same, one by one, over 2678 at sea and 2090 on land.
+- Tried and left: the ARM7 to run on alone while the ARM9 waits for an interrupt. Loading a place then calls a function not there yet: the game needs the
+  two CPUs closer together than a scanline.
+- After: 13.0 million at sea (18% fewer) and 9.6 on land (14% fewer). Not yet run on the Vita.
 
 **Save states** (`play/keeper.cpp`, `PlayHost::states`). The engine's (upstream's savestate.cpp): 5 MB each; one made on the Vita should load on the PC (to be seen).
 Taking one needs 24 + ~32 MB for a moment and loading one 24 + ~52: asked of the heap first (256 MB now, 240 before), and refused if there is no room.

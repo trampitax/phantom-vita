@@ -409,12 +409,30 @@ def functions(path):
             elif line.strip():
                 yield None, line
         elif line.startswith('}'):
-            yield name, ''.join(body)
+            yield name, ours(name, ''.join(body))
             name = None
         else:
             body.append(line)
     if name:
         raise Bad('unfinished ' + name)
+
+
+# Our own functions put into the game's, by function: (a piece of its text, what goes after it). Here the sea's mesh
+# (src/arm9/waves.cpp): the turn of the loop for a strip, with r0 the strip; done, r0 is all ones and the turn is over.
+OURS = {
+    'fn_ov015_0212a700': (
+        '    if (c->c) { goto L_0212accc; }\n    c->cycles += 22;\n',
+        '    ph_sea_strip(c);\n    { ntr_sub_flags(c, R(0), 0xFFFFFFFFu); }\n    if (c->z) { goto L_0212accc; }\n'),
+}
+
+
+def ours(name, body):
+    if name in OURS:
+        at, put = OURS[name]
+        if body.count(at) != 1:
+            raise Bad(f'{name}: not as it was: where does our part go?')
+        body = body.replace(at, at + put)
+    return body
 
 
 def prepare(text):

@@ -110,7 +110,7 @@ add_custom_command(OUTPUT ${PH_ARM7_NONE}
 set_source_files_properties(${PH_ARM7_SRC} ${PH_ARM7_NONE} PROPERTIES COMPILE_OPTIONS "-fwrapv;-w")
 
 add_executable(ph_bench
-  ${PH_ARM7_SRC} src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/arm9/calls.cpp src/arm9/memory.cpp src/arm9/echo.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp src/gpu2d/wide.cpp
+  ${PH_ARM7_SRC} src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/arm9/calls.cpp src/arm9/memory.cpp src/arm9/echo.cpp src/arm9/waves.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp src/gpu2d/wide.cpp
   src/play/play_host.cpp src/play/breath.cpp src/play/keeper.cpp src/play/moves.cpp src/play/sea.cpp src/play/settings.cpp ${PH_SRC}/ph_actions.cpp ${PH_SRC}/ph_aim.cpp ${NTR_ENGINE_SRC}/item_aim.cpp ${NTR_ENGINE_SRC}/stroke.cpp ${NTR_ENGINE_SRC}/touch_seq.cpp
   ${PH_SRC}/ph_game.cpp ${PH_SRC}/ph_hooks.cpp ${PH_SRC}/ph_pad_hooks.cpp ${PH_SRC}/ph_text.cpp
   ${PH_SRC}/ph_warp.cpp ${PH_SRC}/ph_temple.cpp ${PH_HD_FONT_SRC})

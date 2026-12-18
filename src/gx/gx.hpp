@@ -68,6 +68,12 @@ void set_wide_extra(int extra);
 // Whether the list last shown had any such.
 bool wide_list();
 
+// Several, all from 0x04000440 to 0x0400053C and none a matrix's, if it takes them at once. False: none done.
+struct Word {
+    uint32_t addr, value;
+};
+bool write_list(const Word* words, int count);
+
 // What the commands came to since the start (for choosing what to make faster).
 struct Counts {
     uint64_t runs = 0, stall_runs = 0, theirs = 0;  // with words in the stall queue; left to melonDS's ExecuteCommand
@@ -94,6 +100,7 @@ melonDS::NDS* running();
 
 struct BusCounts {
     uint64_t waits = 0, turns = 0;  // loops cut short, and turns not taken
+    uint64_t maths = 0;             // divisions and square roots waited for
 };
 extern BusCounts bus_counts;
 

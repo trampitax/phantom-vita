@@ -5,6 +5,8 @@
 #ifndef PH_ARM9_FAST_H
 #define PH_ARM9_FAST_H
 
+void ph_sea_strip(NtrCpu* c);  /* (src/arm9/waves.cpp) */
+
 typedef uint32_t __attribute__((may_alias)) FastWord;
 typedef uint16_t __attribute__((may_alias)) FastHalf;
 

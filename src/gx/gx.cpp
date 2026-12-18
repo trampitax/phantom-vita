@@ -1635,12 +1635,30 @@ bool run(GPU3D& g) {
     return true;
 }
 
-bool write_now(melonDS::NDS& n, u32 addr, u32 val) {
-    GPU3D& g = n.GPU.GPU3D;
-    if (!g_instant || !shade.valid || !g.GeometryEnabled || g.FlushRequest || !g.CmdPIPE.IsEmpty()) return false;
+// Whether a word that comes now is taken at once, with nothing to see to after it.
+INLINE bool takes_now(const melonDS::NDS& n, const GPU3D& g) {
+    if (!g_instant || !shade.valid || !g.GeometryEnabled || g.FlushRequest || !g.CmdPIPE.IsEmpty() ||
+        (n.CPUStop & (melonDS::CPUStop_DMA9 | melonDS::CPUStop_GXStall)))
+        return false;
     // (its interrupt at a queue half empty, or empty: raised already, as the game leaves it, it stays so)
     const u32 irq = g.GXStat >> 30;
-    if (irq && (irq == 3 || !(n.IF[0] >> melonDS::IRQ_GXFIFO & 1))) return false;
+    return !irq || (irq != 3 && (n.IF[0] >> melonDS::IRQ_GXFIFO & 1));
+}
+
+bool write_list(const Word* words, int count) {
+    melonDS::NDS* const n = running();
+    if (!n || !takes_now(*n, n->GPU.GPU3D)) return false;
+    for (int i = 0; i < count; i++) {
+        Entry e;
+        e._contents = u64((words[i].addr - 0x04000400u) >> 2) << 32 | words[i].value;
+        feed(n->GPU.GPU3D, e);
+    }
+    return true;
+}
+
+bool write_now(melonDS::NDS& n, u32 addr, u32 val) {
+    GPU3D& g = n.GPU.GPU3D;
+    if (!takes_now(n, g)) return false;
     const auto give = [&g](u32 cmd, u32 v) {
         Entry e;
         e._contents = u64(cmd) << 32 | v;

@@ -91,22 +91,53 @@ uint32_t read_gxstat(NtrCpu* c, melonDS::NDS& n) {
     return seen(c, v);
 }
 
-// The divider's or the square root's: it changes only at an event of melonDS's scheduler.
-uint32_t read_busy(NtrCpu* c, melonDS::NDS& n, uint32_t addr) {
-    const uint32_t v = addr == kDivCnt ? n.DivCnt : n.SqrtCnt;
-    if (g_skip && waiting(c, addr) && v == last.value && (v & 0x8000) && c->next_event - 1 > c->cycles) {
-        const int32_t turn = last.turn;
-        const int64_t k = (c->next_event - 1 - c->cycles) / turn;
-        c->cycles += k * turn;
-        bus_counts.waits += k != 0;
-        bus_counts.turns += uint64_t(k);
+// The divider and the square root. melonDS has each done by an event some 13 to 34 cycles after the last of the writes that set it
+// up, for which the whole console stopped: ~160 times a refresh. Here the event is put in its place without bringing the
+// stop forward, and who asks whether it is done, or for the result, is taken to its time, and it is done then. If nobody
+// asks it comes at the next stop.
+void start(melonDS::NDS& n, uint32_t event, int32_t delay) {
+    melonDS::SchedEvent& e = n.SchedList[event];
+    e.Timestamp = (n.ARM9Timestamp >> n.ARM9ClockShift) + delay;
+    e.FuncID = 0;
+    e.Param = 0;
+    n.SchedListMask |= 1u << event;
+}
+bool write_math(NtrCpu* c, melonDS::NDS& n, uint32_t a, uint32_t v) {
+    switch (a) {
+    case kDivCnt: n.DivCnt = uint16_t(v); break;
+    case kDivCnt + 0x10: n.DivNumerator[0] = v; break;
+    case kDivCnt + 0x14: n.DivNumerator[1] = v; break;
+    case kDivCnt + 0x18: n.DivDenominator[0] = v; break;
+    case kDivCnt + 0x1C: n.DivDenominator[1] = v; break;
+    case kSqrtCnt: n.SqrtCnt = uint16_t(v); break;
+    case kSqrtCnt + 8: n.SqrtVal[0] = v; break;
+    case kSqrtCnt + 12: n.SqrtVal[1] = v; break;
+    default: return false;
     }
     n.ARM9Timestamp = uint64_t(c->cycles);
-    return seen(c, v);
+    if (a < kSqrtCnt) n.DivCnt |= 0x8000, start(n, melonDS::Event_Div, n.DivCnt & 3 ? 34 : 18);
+    else n.SqrtCnt |= 0x8000, start(n, melonDS::Event_Sqrt, 13);
+    return true;
+}
+uint32_t read_busy(NtrCpu* c, melonDS::NDS& n, uint32_t addr) {
+    const uint32_t event = addr == kDivCnt ? melonDS::Event_Div : melonDS::Event_Sqrt;
+    if (g_skip && (n.SchedListMask >> event & 1)) {
+        melonDS::SchedEvent& e = n.SchedList[event];
+        c->cycles = std::max<int64_t>(c->cycles, int64_t(e.Timestamp << n.ARM9ClockShift));
+        n.SchedListMask &= ~(1u << event);
+        e.Funcs[e.FuncID](e.That, e.Param);
+        bus_counts.maths++;
+    }
+    n.ARM9Timestamp = uint64_t(c->cycles);
+    return addr == kDivCnt ? n.DivCnt : n.SqrtCnt;
 }
 
 uint32_t read32(NtrCpu* c, uint32_t a) {
     if (a == kGxStat && running()) return read_gxstat(c, *running());
+    if (g_skip && a - kDivCnt < 0x40 && running()) {  // (the results too, should anyone take them without asking)
+        if (a < kSqrtCnt) read_busy(c, *running(), kDivCnt);
+        else read_busy(c, *running(), kSqrtCnt);
+    }
     return g_runtime.read32_slow(c, a);
 }
 
@@ -117,7 +148,8 @@ uint32_t read16(NtrCpu* c, uint32_t a) {
 
 void write32(NtrCpu* c, uint32_t a, uint32_t v) {
     melonDS::NDS* n = running();
-    if (n && a - 0x04000400u < 0x200 && !(n->CPUStop & (melonDS::CPUStop_DMA9 | melonDS::CPUStop_GXStall)) && write_now(*n, a, v)) return;
+    if (n && a - 0x04000400u < 0x200 && write_now(*n, a, v)) return;
+    if (n && g_skip && a - kDivCnt < 0x40 && write_math(c, *n, a, v)) return;
     // (a word can hold four commands; one that finds the FIFO full stalls the ARM9, which is the runtime's to see to)
     if (!is_command(a) || !n || n->GPU.GPU3D.CmdFIFO.Level() > 250 ||
         (n->CPUStop & (melonDS::CPUStop_DMA9 | melonDS::CPUStop_GXStall))) {
@@ -130,6 +162,12 @@ void write32(NtrCpu* c, uint32_t a, uint32_t v) {
     c->next_event = std::min<int64_t>(c->next_event, int64_t(n->ARM9Target));
 }
 
+void write16(NtrCpu* c, uint32_t a, uint32_t v) {
+    melonDS::NDS* n = running();
+    if (n && g_skip && (a == kDivCnt || a == kSqrtCnt)) write_math(c, *n, a, v);
+    else g_runtime.write16_slow(c, a, v);
+}
+
 }  // namespace
 
 void install_bus(bool skip_waits) {
@@ -138,6 +176,7 @@ void install_bus(bool skip_waits) {
     ntr_host.read32_slow = read32;
     ntr_host.read16_slow = read16;
     ntr_host.write32_slow = write32;
+    ntr_host.write16_slow = write16;
 }
 
 }  // namespace gx
