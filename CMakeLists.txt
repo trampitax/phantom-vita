@@ -109,19 +109,30 @@ add_custom_command(OUTPUT ${PH_ARM7_NONE}
   DEPENDS ${PH_ARM7_GEN} ${PH_ARM7_BIOS} VERBATIM)
 set_source_files_properties(${PH_ARM7_SRC} ${PH_ARM7_NONE} PROPERTIES COMPILE_OPTIONS "-fwrapv;-w")
 
-add_executable(ph_bench
-  ${PH_ARM7_SRC} src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/arm9/calls.cpp src/arm9/memory.cpp src/arm9/echo.cpp src/arm9/waves.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp src/gpu2d/wide.cpp
+# Everything of ours that does not come from the ROM: compiled once, it goes into the builder's kit (ph_kit, below)
+# as it is. ph_bench is it with the ARM7's program and the recompiled game, the two things made from the player's ROM.
+add_library(ph_engine OBJECT
+  src/bench/bench_main.cpp src/bench/probes.cpp src/arm7/arm7.cpp src/arm7/sleep.cpp src/arm9/calls.cpp src/arm9/memory.cpp src/arm9/echo.cpp src/arm9/waves.cpp src/gx/gx.cpp src/gx/bus.cpp src/spu/spu.cpp src/gpu2d/renderer.cpp src/gpu2d/wide.cpp
   src/play/play_host.cpp src/play/breath.cpp src/play/keeper.cpp src/play/moves.cpp src/play/sea.cpp src/play/settings.cpp ${PH_SRC}/ph_actions.cpp ${PH_SRC}/ph_aim.cpp ${NTR_ENGINE_SRC}/item_aim.cpp ${NTR_ENGINE_SRC}/stroke.cpp ${NTR_ENGINE_SRC}/touch_seq.cpp
   ${PH_SRC}/ph_game.cpp ${PH_SRC}/ph_hooks.cpp ${PH_SRC}/ph_pad_hooks.cpp ${PH_SRC}/ph_text.cpp
   ${PH_SRC}/ph_warp.cpp ${PH_SRC}/ph_temple.cpp ${PH_HD_FONT_SRC})
-target_include_directories(ph_bench PRIVATE src/bench src/play src/arm7 src/arm9 src/gx src/spu src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
-target_compile_options(ph_bench PRIVATE -O2)
+add_executable(ph_bench ${PH_ARM7_SRC})
+# (PUBLIC: the ARM7's program is compiled as everything else of ours)
+target_include_directories(ph_engine PUBLIC src/bench src/play src/arm7 src/arm9 src/gx src/spu src/gpu2d ${PH_SRC} ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
+target_compile_options(ph_engine PUBLIC -O2)
+# No path of the machine that built it in what goes into the builder's kit (the asserts' __FILE__): the sources' and
+# the build's folders written as relative ones. Not for what is made from the ROM, whose commands the kit carries.
+foreach(t ph_engine ntr_runtime ntr_common melonds_core melonds_teakra)
+  target_compile_options(${t} PRIVATE "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=" "-ffile-prefix-map=${CMAKE_CURRENT_BINARY_DIR}/=build/")
+endforeach()
+# (for their headers: the program links them itself, below)
+target_link_libraries(ph_engine PRIVATE ntr_runtime melonds_core ntr_common)
 # (melonDS's geometry and sound count on signed numbers that wrap around)
 set_source_files_properties(src/gx/gx.cpp src/spu/spu.cpp src/arm7/arm7.cpp PROPERTIES COMPILE_OPTIONS -fwrapv)
 set_source_files_properties(src/play/moves.cpp PROPERTIES COMPILE_OPTIONS -Wno-multichar)
 # The runtime and melonDS call each other: listed twice for linkers that search each archive once ($<LINK_GROUP:RESCAN>
 # is not offered for the Vita platform).
-target_link_libraries(ph_bench PRIVATE ph_game ntr_runtime melonds_core ntr_runtime melonds_core ntr_common)
+target_link_libraries(ph_bench PRIVATE ph_engine ph_game ntr_runtime melonds_core ntr_runtime melonds_core ntr_common)
 # Our melonDS renderer (src/gpu2d) takes the runtime's GPU::SetRenderer call.
 target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS3GPU11SetRendererEOSt10unique_ptrINS_8RendererESt14default_deleteIS2_EE")
 # The DS's memories at aligned addresses (src/arm9/memory.cpp).
@@ -167,9 +178,9 @@ endforeach()
 
 if(VITA)
   include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
-  target_sources(ph_bench PRIVATE src/vita/ui_vita.cpp src/vita/present_gl.cpp src/vita/shader_cache.cpp src/vita/sound_vita.cpp src/vita/pad_vita.cpp src/vita/melon_sync_vita.cpp
+  target_sources(ph_engine PRIVATE src/vita/ui_vita.cpp src/vita/present_gl.cpp src/vita/shader_cache.cpp src/vita/sound_vita.cpp src/vita/pad_vita.cpp src/vita/melon_sync_vita.cpp
     src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp)
-  target_include_directories(ph_bench PRIVATE src/vita src/gpu3d)
+  target_include_directories(ph_engine PUBLIC src/vita src/gpu3d)
   # melonDS's semaphores and mutexes on the kernel's objects (src/vita/melon_sync_vita.cpp), in place of upstream's.
   foreach(sym
       _ZN7melonDS8Platform16Semaphore_CreateEv
@@ -201,7 +212,7 @@ if(VITA)
   endforeach()
   # The functions the game plays with, together.
   option(PH_ORDER "Put the functions of tools/play_order.txt together in the Vita's program" ON)
-  target_compile_options(ph_bench PRIVATE -ffunction-sections)
+  target_compile_options(ph_engine PUBLIC -ffunction-sections)
   if(PH_ORDER)
     set(PH_LD ${CMAKE_CURRENT_BINARY_DIR}/ph_order.ld)
     add_custom_command(OUTPUT ${PH_LD}
@@ -231,15 +242,22 @@ if(VITA)
     FILE ${PH_SYS}/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
     FILE ${PH_SYS}/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
     FILE ${PH_SYS}/livearea/contents/template.xml sce_sys/livearea/contents/template.xml)
+  # The builder's kit (tools/make_kit.py): all of the above already compiled, for tools/kit_build.py to finish from a
+  # player's own ROM, on Linux or Windows. Built with: cmake --build build-vita --target ph_kit (into build-vita/kit).
+  add_custom_target(ph_kit
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_kit.py ${CMAKE_CURRENT_BINARY_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR} $ENV{VITASDK} ${CMAKE_CURRENT_BINARY_DIR}/kit
+    COMMENT "The builder's kit" VERBATIM)
+  add_dependencies(ph_kit phantom.vpk-vpk)
 endif()
 
 if(NOT VITA)
   # The desktop harness of GPU step 2 (docs/PLAN.md): with gpu2d=2 the bench composes each frame's 2D on the GPU
   # (GLES 3.0 with no window, through EGL) and compares it with melonDS's picture.
-  target_sources(ph_bench PRIVATE src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/desktop/gl_headless.cpp src/desktop/gpu2d_check.cpp src/desktop/shots.cpp src/desktop/arm7_trace.cpp src/desktop/gx_trace.cpp src/desktop/spu_trace.cpp
+  target_sources(ph_engine PRIVATE src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/desktop/gl_headless.cpp src/desktop/gpu2d_check.cpp src/desktop/shots.cpp src/desktop/arm7_trace.cpp src/desktop/gx_trace.cpp src/desktop/spu_trace.cpp
     src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp)
-  target_include_directories(ph_bench PRIVATE src/desktop)
-  target_compile_definitions(ph_bench PRIVATE PH_GPU2D_HARNESS=1)
+  target_include_directories(ph_engine PUBLIC src/desktop)
+  target_compile_definitions(ph_engine PUBLIC PH_GPU2D_HARNESS=1)
   target_link_libraries(ph_bench PRIVATE EGL GLESv2)
 
   # A frame the Vita composed (gpu2d=3 with gpu2d_dumps), composed again here and set beside it, picture by picture.
