@@ -301,8 +301,8 @@ $('stop').onclick = () => api('stop', {});
 $('open').onclick = () => api('open', {});
 $('send').onclick = () => api('send', { host: $('host').value, rom: $('withRom').checked }).then(refresh);
 
-// Seconds of compiling for the whole game on one core of an ordinary PC (measured: ~64 files of 2-5 minutes).
-const CPU_SECONDS = 14000;
+// Seconds of work for the whole build on one core (measured: 48 min with 7 at a time on an 8-core laptop, Windows).
+const CPU_SECONDS = 20000;
 let compileSeen = null;  // (when, how many done) at the first compile seen, for the time left
 const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
@@ -314,7 +314,7 @@ async function refresh() {
   if (!$('jobs').value) $('jobs').value = s.default_jobs;
   const jobs = Number($('jobs').value) || s.default_jobs;
   const mins = CPU_SECONDS / Math.min(jobs, s.cores) / 60;
-  $('estimate').textContent = t.estimate({ cores: s.cores, memory: s.memory, jobs, low: Math.round(mins * 0.7), high: Math.round(mins * 1.4) });
+  $('estimate').textContent = t.estimate({ cores: s.cores, memory: s.memory, jobs, low: Math.round(mins * 0.8), high: Math.round(mins * 1.3) });
 
   const romOk = s.rom && s.rom.ok, building = s.task === 'build', sending = s.task === 'send';
   $('s1').className = 'stop ' + (romOk ? 'finished' : 'current') + (building ? ' locked' : '');
