@@ -244,7 +244,7 @@ def main():
         print(f'arm7_gen: {len(wram.seen)} instructions of the program, {len(low.seen)} of the BIOS, {len(table)} pieces')
     total, done, k = sum(map(len, texts)), 0, 0
     for n, out in enumerate(outs):
-        with open(out, 'w') as f:
+        with open(out, 'w', newline='\n') as f:  # (the same file on Windows too)
             f.write(HEAD)
             while k < len(texts) and (done < total * (n + 1) // len(outs) or n == len(outs) - 1):
                 f.write(texts[k])

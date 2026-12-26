@@ -513,7 +513,7 @@ def rewrite(args):
         out.append('')
     text = '\n'.join(out) + '\n'
     dst = os.path.join(out_dir, os.path.basename(path))
-    open(dst, 'w').write(text)
+    open(dst, 'w', newline='\n').write(text)  # (the same file on Windows too)
     return len(out)
 
 

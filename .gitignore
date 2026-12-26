@@ -1,5 +1,6 @@
 # Build output
 /build*/
+!/builder/
 *.elf
 *.velf
 *.self
