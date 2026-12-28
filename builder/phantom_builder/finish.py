@@ -84,7 +84,11 @@ def finish(kit_dir, generated, rom, sdk, out, work, jobs=None, progress=None, st
         obj = os.path.join(objdir, os.path.basename(src) + '.obj')
         cmd = [tool('arm-vita-eabi-' + kit[part]['driver'])] + \
             fill(kit[part]['flags'], GENERATED=generated.replace(os.sep, '/')) + ['-o', obj, '-c', src]
-        stamp = hashlib.sha256((' '.join(cmd[1:])).encode() + open(src, 'rb').read()).hexdigest()
+        # (the folders as names, so that the builder's folder can be moved or renamed without making all again)
+        line = ' '.join(cmd[1:]).replace(os.sep, '/')
+        for folder, name in ((work, '{WORK}'), (generated, '{GENERATED}'), (kit_dir, '{KIT}'), (sdk, '{SDK}')):
+            line = line.replace(os.path.abspath(folder).replace(os.sep, '/'), name)
+        stamp = hashlib.sha256(line.encode() + open(src, 'rb').read()).hexdigest()
         if os.path.exists(obj) and os.path.exists(obj + '.sha') and open(obj + '.sha').read() == stamp:
             return obj
         _run(cmd, work)
