@@ -68,6 +68,13 @@ void set_wide_extra(int extra);
 // Whether the list last shown had any such.
 bool wide_list();
 
+// The one camera (a scene the DS splits over both screens shown as one picture; phantom-tracks' "One camera", after
+// LinkFarore's PH-PC-Recomp): the clip matrix moved so that screen `k`'s view (0 top, 1 touch) is widened `s` times and
+// moved `cy` screen heights towards the other screen (20.12 both), taking in both. k -1: off. At any time; the next
+// matrix built has it.
+void set_seam(int k, int32_t s, int32_t cy);
+int seam_screen();
+
 // Several, all from 0x04000440 to 0x0400053C and none a matrix's, if it takes them at once. False: none done.
 struct Word {
     uint32_t addr, value;

@@ -5,6 +5,8 @@
 #include "sleep.hpp"
 #include "vec.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <thread>
@@ -186,9 +188,29 @@ struct Wide {
     bool shown = false;   // the emulation's: the list it took last
 } wide;
 
+// set_seam (as phantom-tracks' ntr/seam_camera.h ffcc_seam_clip: x' = x / s, y' = (y -/+ cy w) / s)
+std::atomic<int> g_seam_k{-1};
+std::atomic<int32_t> g_seam_s{0x2000}, g_seam_cy{0x1000};
+std::atomic<int> g_seam_version{0};
+int g_seam_applied = 0;
+
+INLINE void seam_clip(s32* m) {
+    const int k = g_seam_k.load(std::memory_order_relaxed);
+    if (k < 0) return;
+    const s64 s = std::max<s32>(g_seam_s.load(std::memory_order_relaxed), 0x400);
+    const s64 c = k ? s64(g_seam_cy.load(std::memory_order_relaxed)) : -s64(g_seam_cy.load(std::memory_order_relaxed));
+    for (int r = 0; r < 4; r++) {
+        s32* row = m + r * 4;
+        row[0] = s32((s64(row[0]) * 4096) / s);
+        row[1] = s32((s64(row[1]) * 4096 - c * s64(row[3])) / s);
+    }
+}
+
 INLINE void update_clip(GPU3D& g) {
-    if (!g.ClipMatrixDirty) return;
+    const int version = g_seam_version.load(std::memory_order_relaxed);
+    if (!g.ClipMatrixDirty && version == g_seam_applied) return;
     g.ClipMatrixDirty = false;
+    g_seam_applied = version;
     if (g_extra) {
         // (x scale to y scale: height to width. Orthographic ones, whose W comes from no coordinate, stay as they are)
         const s64 across = s64(std::abs(g.ProjMatrix[0])) * (256 + 2 * g_extra), down = s64(std::abs(g.ProjMatrix[5])) * 192;
@@ -196,6 +218,7 @@ INLINE void update_clip(GPU3D& g) {
     }
     copy_matrix(g.ClipMatrix, g.ProjMatrix);
     mult4x4(g.ClipMatrix, g.PosMatrix);
+    seam_clip(g.ClipMatrix);
 }
 
 // ---- vertices ----
@@ -1543,6 +1566,12 @@ INLINE void write_instant(GPU3D& g, u32 cmd, u32 val) {
 }  // namespace
 
 void set_wide_extra(int extra) { g_extra = extra; }
+void set_seam(int k, int32_t s, int32_t cy) {
+    if (k == g_seam_k.load() && s == g_seam_s.load() && cy == g_seam_cy.load()) return;
+    g_seam_s = s, g_seam_cy = cy, g_seam_k = k;
+    g_seam_version++;
+}
+int seam_screen() { return g_seam_k.load(); }
 bool wide_list() { return wide.shown; }
 
 void set_instant(bool on, bool threaded) {

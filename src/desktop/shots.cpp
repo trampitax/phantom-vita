@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "../gpu3d/render3d.hpp"
+#include "gx.hpp"
 #include "compose.hpp"
 #include "gl_headless.hpp"
 #include "pad.hpp"
@@ -35,10 +36,37 @@ void shot(const gpu2d::FrameData& d, const gpu3d::Frame& f, const std::string& p
         r3d.draw(f);
         composer.compose(d, r3d.texture());
     }
+    constexpr int kW = 960, kH = 544;
+    // The one camera (gx::set_seam, a test): engine A's picture on the seam's screen, the whole display.
+    static std::vector<unsigned char> seam_px;
+    const int seam = gx::seam_screen();
+    if (seam >= 0 && (d.lines.screen_swap[0] != 0) == (seam == 0)) {
+        std::vector<uint32_t> all;
+        composer.read(all);
+        const gpu2d::Composer::Area a = composer.area(0);
+        const int pitch = composer.width();
+        seam_px.assign(size_t(kW) * kH * 3, 0);
+        // (the DS's 256 in the middle, 4:3: the wide margins are not drawn in a scene across both screens yet)
+        const int from = composer.margin() * a.scale, across = 256 * a.scale, w = kH * 4 / 3, left = (kW - w) / 2;
+        for (int y = 0; y < kH; y++)
+            for (int x = left; x < left + w; x++) {
+                const uint32_t c = all[size_t(a.y + y * a.h / kH) * pitch + from + (x - left) * across / w];
+                for (int k = 0; k < 3; k++) seam_px[(size_t(y) * kW + x) * 3 + k] = static_cast<unsigned char>(c >> (16 - 8 * k));
+            }
+    }
     if (++n % static_cast<unsigned long>(every)) return;
+    if (seam >= 0 && !seam_px.empty()) {
+        char name[40];
+        std::snprintf(name, sizeof name, "-shot-%05lu.ppm", n);
+        if (FILE* o = std::fopen((prefix + name).c_str(), "wb")) {
+            std::fprintf(o, "P6 %d %d 255\n", kW, kH);
+            std::fwrite(seam_px.data(), 1, seam_px.size(), o);
+            std::fclose(o);
+        }
+        return;
+    }
     std::vector<uint32_t> px;
     composer.read(px);
-    constexpr int kW = 960, kH = 544;
     const int margin = composer.margin(), pitch = composer.width();
     const play::Layout& l = play::kLayout[ui::look_layout];
     std::vector<unsigned char> out(size_t(kW) * kH * 3);

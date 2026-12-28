@@ -155,8 +155,23 @@ void PlayHost::input() {
         std::snprintf(buf, sizeof buf, "# screens %d at %.1f s\n", at, (last_ - start_) / 1000);
         keeper_.log(buf);
     }
+    // The one camera (a test: PH_SEAM=s,cy,k, e.g. 2,1,0): a scene across both screens as one picture.
+    static const struct Seam {
+        bool on = false;
+        int k = 0;
+        int32_t s = 0x2000, cy = 0x1000;
+        Seam() {
+            if (const char* e = std::getenv("PH_SEAM")) {
+                float fs = 2, fc = 1;
+                int fk = 0;
+                if (std::sscanf(e, "%f,%f,%d", &fs, &fc, &fk) >= 1) on = true;
+                s = int32_t(fs * 4096), cy = int32_t(fc * 4096), k = fk;
+            }
+        }
+    } seam;
+    gx::set_seam(seam.on && gpu2d::two_screens() ? seam.k : -1, seam.s, seam.cy);
     // (a scene across both screens draws the 3D at every refresh, not at one in three: it stays at the DS's size)
-    const bool fine = menu_.now().fine && kLayout[shown_].large && !gpu2d::two_screens();
+    const bool fine = menu_.now().fine && (gpu2d::two_screens() ? seam.on : kLayout[shown_].large);
     if (fine != menu_.view().fine) {
         menu_.set_fine(fine), look = true;
         char buf[60];
