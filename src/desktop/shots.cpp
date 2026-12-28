@@ -46,8 +46,8 @@ void shot(const gpu2d::FrameData& d, const gpu3d::Frame& f, const std::string& p
     if (seam_on >= 0 && f.half == 1 && top.recorded) {
         gpu3d::seam_merge(f, top, merged, fit);
         if (++fits % 60 == 1)
-            std::fprintf(stderr, "seam: shared %d inliers %d added %d good %d map x %.3f %+.1f y %.3f %+.1f\n", fit.shared,
-                         fit.inliers, fit.added, fit.good, fit.ax, fit.bx, fit.ay, fit.by);
+            std::fprintf(stderr, "seam: shared %d inliers %d added %d good %d error %.2f px\n", fit.shared, fit.inliers, fit.added,
+                         fit.good, fit.error);
         r3d.draw(merged);
         composer.compose(d, r3d.texture());
         same.forget();

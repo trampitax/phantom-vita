@@ -15,7 +15,11 @@ struct SeamFit {
     int inliers = 0;   // of their vertices, those where the map put them
     int added = 0;     // polygons of the top list added
     bool good = false;
-    double ax = 1, bx = 0, ay = 1, by = 0;  // touch = a * top + b, in screen pixels
+    double error = 0;  // the median, in screen pixels
+    // The map: the touch list's clip x, y, w from the top list's x, y, z, w (rows of 4; the two cameras' matrices make one
+    // such map exactly, as phantom-tracks' 4x4); and the touch list's viewport: pixels = a * clip / w + b.
+    double m[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1};
+    double ax = 128, bx = 128, ay = -96, by = 96;
 };
 
 // `out`: `touch` with what only `top` has, mapped. Keeps the last good map in `fit` when this one is not.

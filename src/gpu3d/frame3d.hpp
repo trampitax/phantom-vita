@@ -18,6 +18,7 @@ struct Vertex {
     int32_t r, g, b;   // FinalColor
     int16_t s, t;      // TexCoords
     uint8_t part_x, part_y;  // how far into its pixel it lies, in 256ths (gx.cpp's fine)
+    int32_t clip[4];   // Position: x, y, z, w before the viewport (the one camera's map, seam.hpp)
 };
 
 struct Polygon {

@@ -189,7 +189,8 @@ void record_3d(const melonDS::GPU3D& g, gpu3d::Frame& f) {
             };
             f.verts.push_back({v->FinalPosition[0], v->FinalPosition[1], uint32_t(p->FinalZ[j]), uint32_t(p->FinalW[j]),
                                v->FinalColor[0], v->FinalColor[1], v->FinalColor[2], v->TexCoords[0],
-                               v->TexCoords[1], part(0), part(1)});
+                               v->TexCoords[1], part(0), part(1),
+                               {v->Position[0], v->Position[1], v->Position[2], v->Position[3]}});
         }
         f.polys.push_back(q);
     }

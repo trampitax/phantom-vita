@@ -59,8 +59,23 @@ void seam_merge(const Frame& touch, const Frame& top, Frame& out, SeamFit& fit) 
     out.tex_version = touch.tex_version, out.pal_version = touch.pal_version, out.recorded = touch.recorded;
     out.half = 1;
     const auto in_touch = keys(touch), in_top = keys(top);
-    // The fit: the vertices of the polygons both lists have once.
-    std::vector<double> fx, fy, tx, ty;
+    // The touch list's viewport: pixels from clip / w, over its vertices.
+    {
+        std::vector<double> nx, ny, sx, sy;
+        for (const Vertex& v : touch.verts)
+            if (v.clip[3] > 0)
+                nx.push_back(double(v.clip[0]) / v.clip[3]), ny.push_back(double(v.clip[1]) / v.clip[3]),
+                    sx.push_back(px(v, false)), sy.push_back(px(v, true));
+        const std::vector<char> all(nx.size(), 1);
+        double ax = 0, bx = 0, ay = 0, by = 0;
+        if (line(nx, sx, all, ax, bx) && line(ny, sy, all, ay, by) && std::fabs(ax) > 16 && std::fabs(ay) > 16)
+            fit.ax = ax, fit.bx = bx, fit.ay = ay, fit.by = by;
+    }
+    // The fit: the vertices of the polygons both lists have once, top's clip coordinates to touch's.
+    struct Pair {
+        double u[4], v[4];
+    };
+    std::vector<Pair> pairs;
     int shared = 0;
     for (const auto& [k, i] : in_top) {
         if (i < 0) continue;
@@ -73,29 +88,83 @@ void seam_merge(const Frame& touch, const Frame& top, Frame& out, SeamFit& fit) 
         for (uint32_t j = 0; j < a.count; j++) {
             const Vertex& u = top.verts[a.first + j];
             const Vertex& v = touch.verts[b.first + j];
-            fx.push_back(px(u, false)), fy.push_back(px(u, true)), tx.push_back(px(v, false)), ty.push_back(px(v, true));
+            if (u.clip[3] <= 0 || v.clip[3] <= 0) continue;
+            Pair q;
+            for (int c = 0; c < 4; c++) q.u[c] = u.clip[c] / 4096.0, q.v[c] = v.clip[c] / 4096.0;
+            pairs.push_back(q);
         }
     }
     fit.shared = shared;
-    // As LinkFarore's: fit, keep what lands within the median error (1.5 pixels at least), fit again.
-    std::vector<char> keep(fx.size(), 1);
-    double ax = 1, bx = 0, ay = 1, by = 0;
-    bool ok = !fx.empty();
+    // Where `m` puts a top vertex on the touch list's screen; false behind the camera.
+    const auto place = [&fit](const double* m, const double* u, double& x, double& y) {
+        const double cx = m[0] * u[0] + m[1] * u[1] + m[2] * u[2] + m[3] * u[3];
+        const double cy = m[4] * u[0] + m[5] * u[1] + m[6] * u[2] + m[7] * u[3];
+        const double cw = m[8] * u[0] + m[9] * u[1] + m[10] * u[2] + m[11] * u[3];
+        if (cw <= 1e-6) return false;
+        x = fit.ax * cx / cw + fit.bx, y = fit.ay * cy / cw + fit.by;
+        return true;
+    };
+    // As LinkFarore's: fit, keep what lands within the median error (1.5 pixels at least), fit again. Each of the three
+    // rows by least squares (its normal equations; a little held towards nothing, for a scene all on one plane).
+    std::vector<char> keep(pairs.size(), 1);
+    double m[12];
+    bool ok = pairs.size() >= 16;
+    double median = 0;
     for (int round = 0; ok && round < 5; round++) {
-        ok = line(fx, tx, keep, ax, bx) && line(fy, ty, keep, ay, by);
+        double ata[4][4] = {}, atb[3][4] = {};
+        int n = 0;
+        for (size_t i = 0; i < pairs.size(); i++) {
+            if (!keep[i]) continue;
+            n++;
+            for (int r = 0; r < 4; r++) {
+                for (int c = 0; c < 4; c++) ata[r][c] += pairs[i].u[r] * pairs[i].u[c];
+                atb[0][r] += pairs[i].u[r] * pairs[i].v[0];
+                atb[1][r] += pairs[i].u[r] * pairs[i].v[1];
+                atb[2][r] += pairs[i].u[r] * pairs[i].v[3];
+            }
+        }
+        if (n < 16) { ok = false; break; }
+        const double ridge = 1e-9 * (ata[0][0] + ata[1][1] + ata[2][2] + ata[3][3]);
+        for (int r = 0; r < 4; r++) ata[r][r] += ridge;
+        for (int row = 0; row < 3 && ok; row++) {
+            double a[4][5];
+            for (int r = 0; r < 4; r++) {
+                for (int c = 0; c < 4; c++) a[r][c] = ata[r][c];
+                a[r][4] = atb[row][r];
+            }
+            for (int c = 0; c < 4 && ok; c++) {
+                int best = c;
+                for (int r = c + 1; r < 4; r++)
+                    if (std::fabs(a[r][c]) > std::fabs(a[best][c])) best = r;
+                if (std::fabs(a[best][c]) < 1e-12) { ok = false; break; }
+                for (int k = 0; k < 5; k++) std::swap(a[c][k], a[best][k]);
+                for (int r = 0; r < 4; r++) {
+                    if (r == c) continue;
+                    const double f = a[r][c] / a[c][c];
+                    for (int k = c; k < 5; k++) a[r][k] -= f * a[c][k];
+                }
+            }
+            for (int c = 0; c < 4 && ok; c++) m[row * 4 + c] = a[c][4] / a[c][c];
+        }
         if (!ok) break;
-        std::vector<double> err(fx.size());
-        for (size_t i = 0; i < fx.size(); i++) err[i] = std::hypot(ax * fx[i] + bx - tx[i], ay * fy[i] + by - ty[i]);
+        std::vector<double> err(pairs.size());
+        for (size_t i = 0; i < pairs.size(); i++) {
+            double x = 0, y = 0;
+            const double* v = pairs[i].v;
+            const double tx = fit.ax * v[0] / v[3] + fit.bx, ty = fit.ay * v[1] / v[3] + fit.by;
+            err[i] = place(m, pairs[i].u, x, y) ? std::hypot(x - tx, y - ty) : 1e9;
+        }
         std::vector<double> sorted = err;
         std::nth_element(sorted.begin(), sorted.begin() + long(sorted.size() / 2), sorted.end());
-        const double limit = std::max(1.5, sorted[sorted.size() / 2]);
+        median = sorted[sorted.size() / 2];
+        const double limit = std::max(1.5, median);
         int in = 0;
-        for (size_t i = 0; i < fx.size(); i++) in += (keep[i] = err[i] <= limit);
+        for (size_t i = 0; i < pairs.size(); i++) in += (keep[i] = err[i] <= limit);
         fit.inliers = in;
     }
-    // (a map that keeps the picture's size and moves it no more than a screen: else not one camera)
-    const bool good = ok && fit.inliers >= 12 && ax > 0.5 && ax < 2 && ay > 0.5 && ay < 2;
-    if (good) fit.ax = ax, fit.bx = bx, fit.ay = ay, fit.by = by;
+    // (most of the shared vertices within a few pixels: else not one scene)
+    const bool good = ok && fit.inliers >= 12 && median < 4;
+    if (good) std::memcpy(fit.m, m, sizeof m), fit.error = median;
     fit.good = good;
     fit.added = 0;
     if (!good && !fit.shared) return;
@@ -109,12 +178,19 @@ void seam_merge(const Frame& touch, const Frame& top, Frame& out, SeamFit& fit) 
             if (p.translucent != translucent || in_touch.count(key(top, p))) continue;
             Polygon q = p;
             q.first = uint32_t(out.verts.size());
-            for (uint32_t j = 0; j < p.count; j++) {
+            bool seen = true;
+            for (uint32_t j = 0; j < p.count && seen; j++) {
                 Vertex v = top.verts[p.first + j];
-                const double x = fit.ax * px(v, false) + fit.bx, y = fit.ay * px(v, true) + fit.by;
+                double u[4], x = 0, y = 0;
+                for (int c = 0; c < 4; c++) u[c] = v.clip[c] / 4096.0;
+                seen = place(fit.m, u, x, y) && std::fabs(x) < 4096 && std::fabs(y) < 4096;
                 v.x = int32_t(std::floor(x)), v.y = int32_t(std::floor(y));
                 v.part_x = uint8_t((x - std::floor(x)) * 256), v.part_y = uint8_t((y - std::floor(y)) * 256);
                 out.verts.push_back(v);
+            }
+            if (!seen) {
+                out.verts.resize(q.first);
+                continue;
             }
             polys.push_back(q);
             fit.added++;

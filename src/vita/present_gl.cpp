@@ -748,10 +748,10 @@ std::string report() {
     if (g_one_merges || g_one_tops) {
         std::snprintf(buf, sizeof buf,
                       "display: the one camera: %llu top lists kept, %llu merged (%llu fitted well; the last: %d shared, %d "
-                      "added, x %.3f %+.1f, y %.3f %+.1f), %.2f ms a merge\n",
+                      "added, %.2f pixels off), %.2f ms a merge\n",
                       static_cast<unsigned long long>(g_one_tops), static_cast<unsigned long long>(g_one_merges),
-                      static_cast<unsigned long long>(g_one_good), g_one_fit.shared, g_one_fit.added, g_one_fit.ax, g_one_fit.bx,
-                      g_one_fit.ay, g_one_fit.by, g_one_merges ? g_one_us / double(g_one_merges) / 1000.0 : 0.0);
+                      static_cast<unsigned long long>(g_one_good), g_one_fit.shared, g_one_fit.added, g_one_fit.error,
+                      g_one_merges ? g_one_us / double(g_one_merges) / 1000.0 : 0.0);
         r += buf;
     }
     if (g_compose) {
