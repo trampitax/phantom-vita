@@ -22,3 +22,7 @@
 # Python bytecode
 __pycache__/
 /RELEASE-PLAN.md
+
+# Saves and save states the desktop build writes
+*.sav
+*.state

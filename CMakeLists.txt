@@ -7,7 +7,7 @@ cmake_minimum_required(VERSION 3.20)
 #
 # The game's C is not generated here: it comes from a desktop build of upstream from the player's own ROM
 # (upstream/phantom-tracks/games/ph/build/<preset>/recomp_generated), as upstream's Android build does.
-project(phantom_vita VERSION 0.0.1 LANGUAGES C CXX)
+project(phantom_vita VERSION 0.1.0 LANGUAGES C CXX)  # (the release; builder/phantom_builder/__init__.py the same)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -235,6 +235,7 @@ if(VITA)
   set(VITA_MKSFOEX_FLAGS "${PH_SFO}")
   file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/play.txt "play\n")
   set(PH_SYS ${CMAKE_CURRENT_SOURCE_DIR}/vita/sce_sys)
+  # The Vita's own version number: raised with each release (v0.1.0: 01.01), never lowered.
   vita_create_vpk(phantom.vpk PHVT00001 ph_bench.self VERSION 01.01 NAME "Phantom Vita"
     FILE ${CMAKE_CURRENT_BINARY_DIR}/play.txt play.txt
     # Its pictures: from art/, by tools/vita_png.py.
