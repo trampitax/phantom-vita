@@ -1,0 +1,51 @@
+name: A problem in the game
+description: Something wrong while playing on the Vita (a crash, a wrong picture, the sound, the controls...)
+labels: [game]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting! Please **do not attach your ROM, your phantom.vpk, saves or save states**: they contain the game.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where in the game
+      description: The island, temple or place, and roughly how far into the game.
+      placeholder: "Temple of Wind, second floor"
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: Does it happen again?
+      options: ["Every time", "Sometimes", "Only once"]
+    validations:
+      required: true
+  - type: input
+    id: console
+    attributes:
+      label: Console and firmware
+      placeholder: "Vita 1000 (OLED), 3.65, HENkaku Ensō"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Phantom Vita version
+      placeholder: "v0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: The game's report (if you can)
+      description: |
+        Leave the game with Start + Select held two seconds, then attach the newest `bench-NN-result.txt` and
+        `bench-NN-log.txt` from `ux0:data/phantom-vita/`. A photo or video helps too.

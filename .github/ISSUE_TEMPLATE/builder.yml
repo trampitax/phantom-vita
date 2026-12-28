@@ -1,0 +1,36 @@
+name: A problem with the builder
+description: The builder on your PC did not make phantom.vpk, refused your ROM, or something on its page did not work
+labels: [builder]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting! Please **do not attach your ROM or your phantom.vpk**: they contain the game.
+        A screenshot of the page and the text of the black window are what helps most.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: At which step, and what the page or the black window said (copy the text, or a screenshot).
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Your PC
+      options: ["Windows 11", "Windows 10", "Linux"]
+    validations:
+      required: true
+  - type: input
+    id: details
+    attributes:
+      label: Cores and memory, and the Linux distribution if Linux
+      placeholder: "8 cores, 16 GB"
+  - type: input
+    id: version
+    attributes:
+      label: Builder version
+      description: Shown at the bottom of the builder's page.
+      placeholder: "v0.1.0"
+    validations:
+      required: true

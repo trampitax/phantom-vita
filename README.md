@@ -100,7 +100,8 @@ speed; on the open sea at about 90% of it.
 - After an update the LiveArea may keep showing the old picture: delete the bubble and install again (saves are kept).
 - Sending the package to the Vita over Wi-Fi from the builder's page is not ready yet (shown greyed out).
 
-Report faults in the Issues, with the report the game writes when you leave it with Start + Select held two seconds
+Report faults in the [Issues](https://github.com/trampitax/phantom-vita/issues/new/choose) (there is a form for the game and
+one for the builder), with the report the game writes when you leave it with Start + Select held two seconds
 (the newest `bench-NN-result.txt` and `bench-NN-log.txt` in `ux0:data/phantom-vita/`).
 
 ## How it works
