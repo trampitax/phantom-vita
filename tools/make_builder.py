@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """The builder's download, for Windows or Linux: everything a player needs to turn their own ROM into phantom.vpk.
 
-usage: make_builder.py windows|linux OUT_DIR [--kit build-vita/kit]
+usage: make_builder.py windows|linux OUT_DIR [--kit build-vita/kit] [--archive]
+
+With --archive, also what is put on the Releases page, beside OUT_DIR: PhantomVita-Builder-Windows.zip or
+PhantomVita-Builder-Linux.tar.gz, holding OUT_DIR as a folder named PhantomVita-Builder.
 
 OUT_DIR/
   builder/      the builder (Python: builder/phantom_builder)
@@ -35,7 +38,8 @@ SDK = {'linux': 'vitasdk-x86_64-linux-gnu-2026-11-28_14-17-52.tar.bz2',
 PYTHON = ('https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip',
           '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38')
 # Not used by the builder: the debugger, LTO, coverage, the package manager, documentation, samples, host headers.
-SDK_DROP = ['share', 'include', 'etc', 'lib/gcc/arm-vita-eabi/15.2.0/plugin']
+SDK_DROP = ['share', 'include', 'etc', 'lib/gcc/arm-vita-eabi/15.2.0/plugin', 'lib/gcc/arm-vita-eabi/15.2.0/install-tools',
+            'bin/include', 'bin/libmakepkg']
 SDK_DROP_NAMES = ('gdb', 'lto-dump', 'lto1', 'gcov', 'gprof', 'arm-vita-eabi-run', 'vdpm', 'vita-makepkg',
                   'vita-libs-gen', 'vita-nid-check', 'vita-elf-export', 'pkg-config', 'pkgconf')
 RECOMP = ['engine/recompiler/src/' + n for n in ('analysis.cpp', 'decode.cpp', 'emit.cpp', 'program.cpp', 'main.cpp')] + \
@@ -108,6 +112,7 @@ def main():
     ap.add_argument('system', choices=('windows', 'linux'))
     ap.add_argument('out')
     ap.add_argument('--kit', default=os.path.join(SOURCE, 'build-vita', 'kit'))
+    ap.add_argument('--archive', action='store_true', help='also the download for the Releases page')
     a = ap.parse_args()
     out = os.path.abspath(a.out)
     if not os.path.exists(os.path.join(a.kit, 'kit.json')):
@@ -140,6 +145,26 @@ def main():
     open(os.path.join(out, 'SHA256SUMS.txt'), 'w', newline='\n').write('\n'.join(sums) + '\n')
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(out) for f in fs)
     print('make_builder: %s, %d files, %d MB' % (out, len(sums) + 1, size // 2 ** 20))
+    if a.archive:
+        archive(a.system, out)
+
+
+def archive(system, out):
+    top = 'PhantomVita-Builder'
+    if system == 'windows':
+        path = os.path.join(os.path.dirname(out), 'PhantomVita-Builder-Windows.zip')
+        with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for folder, dirs, files in os.walk(out):
+                dirs.sort()
+                for f in sorted(files):
+                    p = os.path.join(folder, f)
+                    z.write(p, top + '/' + os.path.relpath(p, out).replace(os.sep, '/'))
+    else:  # (tar keeps the programs executable)
+        path = os.path.join(os.path.dirname(out), 'PhantomVita-Builder-Linux.tar.gz')
+        with tarfile.open(path, 'w:gz', compresslevel=9) as t:
+            t.add(out, top, filter=lambda i: (setattr(i, 'uid', 0), setattr(i, 'gid', 0), setattr(i, 'uname', ''),
+                                            setattr(i, 'gname', ''), i)[-1])
+    print('make_builder: %s, %d MB' % (path, os.path.getsize(path) // 2 ** 20))
 
 
 main()

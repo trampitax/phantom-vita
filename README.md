@@ -12,34 +12,70 @@ played yet: expect faults, and keep the game's own saves backed up.
 > own dump of the cartridge, with the builder below. What it makes (`phantom.vpk`) contains the game: it is for you
 > alone, please do not share it, and please do not ask for ROMs.
 
-## What you need
+## Making phantom.vpk, step by step
 
-- A PS Vita (or PS TV) with HENkaku/Ensō and [VitaShell](https://github.com/TheOfficialFloW/VitaShell).
-- Recommended: `libshacccg.suprx` in `ur0:data/`, the shader compiler many Vita ports use. The port compiles its
-  shaders on the console the first time it runs, and it has only been tried with this installed. It is extracted on
-  the console with [ShaRKBR33D](https://github.com/Rinnegatamante/ShaRKBR33D) (see its page for how).
-- Your own dump of *Phantom Hourglass*, **USA** release, unpatched (`.nds`, or a `.zip` holding it). Other releases and
-  patched ROMs are refused for now.
-- A Windows or Linux PC (64-bit). About 1 GB of free disk space.
+### What you need
 
-## Making phantom.vpk with the builder
+- **A PS Vita or PS TV** with HENkaku/Ensō and [VitaShell](https://github.com/TheOfficialFloW/VitaShell).
+- **Your own dump of the game**: *Phantom Hourglass*, **USA** release, unpatched (the `.nds` file, or a `.zip` holding
+  it). Other releases and patched ROMs are refused for now.
+- **A 64-bit Windows or Linux PC**, with about 1 GB of free disk space.
+- Recommended on the Vita: `libshacccg.suprx` in `ur0:data/`, the shader compiler many Vita ports use. The port
+  compiles its shaders on the console the first time it runs, and it has only been tried with it installed. It is
+  extracted on the console with [ShaRKBR33D](https://github.com/Rinnegatamante/ShaRKBR33D) (see its page for how).
 
-1. Download the builder for your system from the
-   [Releases page](https://github.com/trampitax/phantom-vita/releases) and **extract the whole .zip** to a folder (for example
-   your Desktop). On Windows, do not run it from inside the .zip.
-2. Open `Phantom Vita Builder.bat` (Windows) or `phantom-vita-builder.sh` (Linux, needs Python 3.8 or newer).
-   A page opens in your browser; keep the window that opened with it while you use it.
-3. Drop your ROM on the page. It checks that it is the supported release.
-4. Press **Make phantom.vpk**. The game is translated to C and compiled for the Vita on your PC: this takes about
-   40-60 minutes on an 8-core PC, longer with fewer cores. You can keep using the PC meanwhile; if you stop it, it
-   goes on where it was.
-5. Copy `phantom.vpk` to the Vita (by USB or FTP with VitaShell) and install it with VitaShell.
-6. Copy your ROM to `ux0:data/phantom-vita/rom.nds` (the game reads its data from there).
+### What to download
+
+**Only the builder**, from the [Releases page](https://github.com/trampitax/phantom-vita/releases):
+
+| Your PC | Download |
+|---|---|
+| Windows 10 or 11 | `PhantomVita-Builder-Windows.zip` |
+| Linux | `PhantomVita-Builder-Linux.tar.gz` |
+
+Everything it needs is inside: the compiler for the Vita (VitaSDK's toolchain), the game's recompiler, and on Windows
+Python. **You do not need to install VitaSDK, Python, a compiler or anything else.** (On Linux it uses the system's
+`python3`, which nearly every distribution has.)
+
+### On the PC
+
+1. **Extract the whole download** to a folder of your own, for example your Desktop. On Windows: right-click the
+   .zip, *Extract All...*. Do not open it from inside the .zip: it will tell you to extract it first.
+2. **Open the builder:** `Phantom Vita Builder.bat` on Windows (double-click it), `phantom-vita-builder.sh` on Linux.
+   A black window opens, and your browser opens the builder's page. **Leave the black window open** until you are
+   done: closing it closes the builder.
+   (If Windows shows "Windows protected your PC", choose *More info*, then *Run anyway*.)
+3. **Give it your ROM:** drag the `.nds` (or `.zip`) onto the page, or click and choose it. The page says whether it
+   is the right one.
+4. **Press "Make phantom.vpk"** and wait. The game is translated to C and compiled for the Vita, on your PC: about
+   40-60 minutes on an 8-core PC, more with fewer cores. You can use the PC meanwhile. If you stop it or close it,
+   pressing the button again goes on where it was.
+5. When it is done, **"Open the folder"** shows `phantom.vpk`, in the builder's folder.
+
+### On the Vita
+
+6. **Copy `phantom.vpk` to the Vita**, for example to `ux0:downloads/`, with VitaShell's USB or FTP connection (for
+   FTP, press SELECT in VitaShell: it shows the address to type in your PC's file manager or FTP program).
+7. **Install it:** in VitaShell, go to the file, press Cross, and confirm.
+8. **Copy your ROM** to `ux0:data/phantom-vita/` (make the `phantom-vita` folder if it is not there) and name it
+   **`rom.nds`**. The game reads its data from it, every time it starts.
+9. **Start Phantom Vita** from its bubble. The first start takes a little longer.
 
 Nothing is sent anywhere: the page is served by the builder on your own PC only (`127.0.0.1`). Everything made from
 the ROM is deleted when the build ends; only `phantom.vpk` is kept.
 
-From the command line: `python -m phantom_builder build ROM` (see `builder/phantom_builder/__main__.py`).
+### If something goes wrong
+
+- **"This is not a known dump" or "only the USA release"**: the builder checks the ROM's contents. It needs the
+  unpatched USA release; translations, randomizers and other patches are refused.
+- **"Files of the builder are missing"**: extract the download again, to a folder of your own (not a temporary
+  folder), and check that your antivirus did not remove anything from it.
+- **The game does not start, or shows nothing**: check that `ux0:data/phantom-vita/rom.nds` is there and is the same
+  ROM you built with, and that `libshacccg.suprx` is installed.
+- **The bubble shows an old picture after an update**: delete the bubble and install again (your saves are kept).
+
+From the command line instead of the page: `python -m phantom_builder build ROM` (see
+`builder/phantom_builder/__main__.py`).
 
 ## Playing
 
