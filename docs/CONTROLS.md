@@ -136,7 +136,7 @@ with the time of the one before).
 
 ## Not there yet
 
-- The ship's cannon with the stick and R has not been tried in the game itself yet, nor the ship's controls in the cannon game.
+- The ship's controls in the cannon game (the minigame) have not been tried yet.
 - Fishing and salvage with the sticks: by touch.
 - Choosing an answer with the D-pad or the stick: touch it.
 - Changing which button does what.
