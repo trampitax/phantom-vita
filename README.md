@@ -1,6 +1,6 @@
-# Phantom Vita
+<p align="center"><img src="art/phantom_vita_banner.png" alt="Phantom Vita: an hourglass over the sea, and a ship" width="100%"></p>
 
-<p align="center"><img src="art/phantom_vita_logo.png" alt="Phantom Vita: an hourglass over the sea, and a ship" width="320"></p>
+# Phantom Vita
 
 An unofficial PlayStation Vita port of *The Legend of Zelda: Phantom Hourglass* (Nintendo DS), built on top of
 [phantom-tracks](https://github.com/dguillot-gh/phantom-tracks), the native PC and Android port.
