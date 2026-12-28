@@ -46,7 +46,7 @@ page-table lookups and cycle counting, so on this host it is not obviously faste
 | [phantom-tracks](https://github.com/dguillot-gh/phantom-tracks) | GPL-3.0 | Recompiled ARM9, runtime, NitroSDK replacements, controller logic, improvements (widescreen, HD text, achievements) |
 | [melonDS](https://github.com/melonDS-emu/melonDS) | GPL-3.0 | Timers, DMA, IPC, SPU mixing: whatever we do not replace |
 | [DSVita](https://github.com/Grarak/DSVita) | GPL-3.0 | ARM7 HLE (`src/core/hle/`: Nitro sound driver, mic, touch, RTC), 2D and 3D renderers on the GPU (vitaGL + Cg shaders, texture cache) |
-| `~/projects/eidos-vita` (eidos) | MIT | Vita platform layer: VitaSDK CMake, VPK, vitaGL setup, extended memory, audio, two screens, touch, clocks |
+| [eidos](https://github.com/Project-Holon/eidos) (Project Holon) | MIT | Vita platform layer: VitaSDK CMake, VPK, vitaGL setup, extended memory, audio, two screens, touch, clocks |
 | [vitaGL](https://github.com/Rinnegatamante/vitaGL) | LGPL-3.0 | OpenGL on GXM: presentation and the GPU renderers |
 
 All of them can go into a GPL-3.0 program. Keep MIT copyright notices, and check the licence of anything taken from

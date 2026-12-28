@@ -19,7 +19,7 @@ it.
 ## 1. The source and your ROM
 
 ```sh
-git clone --recursive <this repository> phantom-vita
+git clone --recursive https://github.com/trampitax/phantom-vita.git
 cd phantom-vita
 mkdir -p source && cp "/path/to/your dump.nds" source/zelda-ph.nds   # (source/ is ignored by git)
 ```

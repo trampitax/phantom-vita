@@ -5,8 +5,8 @@
 An unofficial PlayStation Vita port of *The Legend of Zelda: Phantom Hourglass* (Nintendo DS), built on top of
 [phantom-tracks](https://github.com/dguillot-gh/phantom-tracks), the native PC and Android port.
 
-**Status: alpha.** It is played through to the end of the first temple (the Temple of Fire) and across the open sea
-around it. Further on it has not been played yet: expect faults, and keep the game's own saves backed up.
+**Status: alpha.** It has been played up to the second temple without much trouble. Further on it has not been
+played yet: expect faults, and keep the game's own saves backed up.
 
 > **No game code or data is included, and none can be downloaded here.** You build the port on your own PC from your
 > own dump of the cartridge, with the builder below. What it makes (`phantom.vpk`) contains the game: it is for you
@@ -15,15 +15,17 @@ around it. Further on it has not been played yet: expect faults, and keep the ga
 ## What you need
 
 - A PS Vita (or PS TV) with HENkaku/Ensō and [VitaShell](https://github.com/TheOfficialFloW/VitaShell).
-- `libshacccg.suprx` installed in `ur0:data/` (the shader compiler that every vitaGL port needs; it is extracted on
-  the console with [ShaRKBR33D](https://github.com/Rinnegatamante/ShaRKBR33D)).
+- Recommended: `libshacccg.suprx` in `ur0:data/`, the shader compiler many Vita ports use. The port compiles its
+  shaders on the console the first time it runs, and it has only been tried with this installed. It is extracted on
+  the console with [ShaRKBR33D](https://github.com/Rinnegatamante/ShaRKBR33D) (see its page for how).
 - Your own dump of *Phantom Hourglass*, **USA** release, unpatched (`.nds`, or a `.zip` holding it). Other releases and
   patched ROMs are refused for now.
 - A Windows or Linux PC (64-bit). About 1 GB of free disk space.
 
 ## Making phantom.vpk with the builder
 
-1. Download the builder for your system from the Releases page and **extract the whole .zip** to a folder (for example
+1. Download the builder for your system from the
+   [Releases page](https://github.com/trampitax/phantom-vita/releases) and **extract the whole .zip** to a folder (for example
    your Desktop). On Windows, do not run it from inside the .zip.
 2. Open `Phantom Vita Builder.bat` (Windows) or `phantom-vita-builder.sh` (Linux, needs Python 3.8 or newer).
    A page opens in your browser; keep the window that opened with it while you use it.
@@ -58,7 +60,7 @@ speed; on the open sea at about 90% of it.
 ### Known faults
 
 - Aiming items with the right stick misbehaves at times; touch aiming works.
-- Places after the first temple have not been played on the Vita yet.
+- Places after the second temple have not been played on the Vita yet.
 - After an update the LiveArea may keep showing the old picture: delete the bubble and install again (saves are kept).
 - Sending the package to the Vita over Wi-Fi from the builder's page is not ready yet (shown greyed out).
 
@@ -97,7 +99,8 @@ See [docs/BUILDING.md](docs/BUILDING.md).
   and names.
 - [vitaGL](https://github.com/Rinnegatamante/vitaGL), vitaShaRK and math-neon by Rinnegatamante, SceShaccCgExt by
   bythos14, and [VitaSDK](https://vitasdk.org).
-- [DSVita](https://github.com/Grarak/DSVita) by Grarak, and eidos-vita: their Vita work showed the way in several
+- [DSVita](https://github.com/Grarak/DSVita) by Grarak, and [eidos](https://github.com/Project-Holon/eidos) by
+  Project Holon: their Vita work showed the way in several
   places (named in the code where it did).
 
 The third-party code and its licences are listed in [NOTICE.md](NOTICE.md).

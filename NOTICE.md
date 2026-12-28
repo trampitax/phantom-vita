@@ -44,4 +44,20 @@ program linked again.
 | `python/` (Windows) | [Python](https://www.python.org) 3.13.17, the embeddable package, unchanged | PSF License (`python/LICENSE.txt`) |
 
 Some parts of the Vita work follow what other projects showed was the way (named in the code where they did):
-[DSVita](https://github.com/Grarak/DSVita) by Grarak (GPL-3.0), and eidos-vita (MIT). No code was copied from them.
+[DSVita](https://github.com/Grarak/DSVita) by Grarak (GPL-3.0), and [eidos](https://github.com/Project-Holon/eidos) by
+Project Holon (MIT). No code was copied from them.
+
+## The toolchain's source
+
+The builder's `toolchain/` is VitaSDK's own build, unchanged. Its source, for that exact build:
+
+- The build: [vitasdk/autobuilds, sdk-snapshot-20261128.981.1](https://github.com/vitasdk/autobuilds/releases/tag/sdk-snapshot-20261128.981.1),
+  made by [vitasdk/buildscripts](https://github.com/vitasdk/buildscripts) (which also holds VitaSDK's patches to GCC
+  and binutils).
+- GCC 15.2.0: [gcc.gnu.org](https://gcc.gnu.org/) (releases at [ftp.gnu.org/gnu/gcc](https://ftp.gnu.org/gnu/gcc/)).
+- binutils 2.46.1: [ftp.gnu.org/gnu/binutils](https://ftp.gnu.org/gnu/binutils/).
+- VitaSDK's own parts, at the commits the build lists in its `version_info.txt`:
+  [vita-toolchain](https://github.com/vitasdk/vita-toolchain/tree/ae84811de62c02322dab23f249683f0926807e11),
+  [vita-headers](https://github.com/vitasdk/vita-headers/tree/c00157c2abd6dfa05c126e7f2f4efb29e8431ba6),
+  [newlib](https://github.com/vitasdk/newlib/tree/2e428297c0b6aefd830c5a75a7daa7e774562a42),
+  [pthread-embedded](https://github.com/vitasdk/pthread-embedded/tree/11d2e5722d98c86f33c908fc47b2cf6e55205db5).
