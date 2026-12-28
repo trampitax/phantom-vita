@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "../gpu3d/render3d.hpp"
+#include "../gpu3d/seam.hpp"
 #include "gx.hpp"
 #include "compose.hpp"
 #include "gl_headless.hpp"
@@ -32,14 +33,32 @@ void shot(const gpu2d::FrameData& d, const gpu3d::Frame& f, const std::string& p
     static gpu2d::Same same;
     static int last_scale = 0;
     if (scale != last_scale) same.forget(), last_scale = scale;
-    if (!same.next(d, f.recorded, f.tex_version, f.pal_version)) {
+    const int seam_on = gx::seam_screen();
+    // The one camera: the top screen's list kept, the touch screen's drawn with what only the top one has.
+    static gpu3d::Frame top, merged;
+    static gpu3d::SeamFit fit;
+    static unsigned long fits = 0;
+    if (seam_on >= 0 && f.half >= 0) {
+        const int screen = d.lines.screen_swap[0] ? 0 : 1;
+        if (!gpu3d::seam_on_screen(f.half, screen)) gx::seam_wrong();
+        if (f.half == 0) top = f;
+    }
+    if (seam_on >= 0 && f.half == 1 && top.recorded) {
+        gpu3d::seam_merge(f, top, merged, fit);
+        if (++fits % 60 == 1)
+            std::fprintf(stderr, "seam: shared %d inliers %d added %d good %d map x %.3f %+.1f y %.3f %+.1f\n", fit.shared,
+                         fit.inliers, fit.added, fit.good, fit.ax, fit.bx, fit.ay, fit.by);
+        r3d.draw(merged);
+        composer.compose(d, r3d.texture());
+        same.forget();
+    } else if (seam_on >= 0 || !same.next(d, f.recorded, f.tex_version, f.pal_version)) {
         r3d.draw(f);
         composer.compose(d, r3d.texture());
     }
     constexpr int kW = 960, kH = 544;
     // The one camera (gx::set_seam, a test): engine A's picture on the seam's screen, the whole display.
     static std::vector<unsigned char> seam_px;
-    const int seam = gx::seam_screen();
+    const int seam = seam_on;
     if (seam >= 0 && (d.lines.screen_swap[0] != 0) == (seam == 0)) {
         std::vector<uint32_t> all;
         composer.read(all);

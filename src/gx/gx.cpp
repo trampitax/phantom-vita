@@ -193,10 +193,18 @@ std::atomic<int> g_seam_k{-1};
 std::atomic<int32_t> g_seam_s{0x2000}, g_seam_cy{0x1000};
 std::atomic<int> g_seam_version{0};
 int g_seam_applied = 0;
+// The screen the list being built is for, by turns (0 top, 1 touch): each list's view is moved its own screen's way, so
+// that both are the one picture. g_seam_flip (seam_wrong) turns the turns round; g_seam_shown: the list last handed over.
+int g_seam_half = 0;
+std::atomic<int> g_seam_flip{0}, g_seam_shown{-1};
+std::atomic<int> g_seam_handed{-1};
+
+INLINE int seam_half() { return g_seam_half ^ g_seam_flip.load(std::memory_order_relaxed); }
 
 INLINE void seam_clip(s32* m) {
-    const int k = g_seam_k.load(std::memory_order_relaxed);
-    if (k < 0) return;
+    const int on = g_seam_k.load(std::memory_order_relaxed);
+    if (on < 0) return;
+    const int k = seam_half();
     const s64 s = std::max<s32>(g_seam_s.load(std::memory_order_relaxed), 0x400);
     const s64 c = k ? s64(g_seam_cy.load(std::memory_order_relaxed)) : -s64(g_seam_cy.load(std::memory_order_relaxed));
     for (int r = 0; r < 4; r++) {
@@ -1100,6 +1108,10 @@ INLINE void short_command(GPU3D& g, u32 cmd, u32 v) {
         delayed4(g);
         g.FlushAttributes = v & 3;
         wide.done = wide.seen, wide.seen = false;
+        // (the next list is the other screen's: its view moved the other way)
+        g_seam_handed = g_seam_k.load(std::memory_order_relaxed) >= 0 ? seam_half() : -1;
+        g_seam_half ^= 1;
+        g.ClipMatrixDirty = true;
         if (g_instant) break;
         g.FlushRequest = 1;
         g.CycleCount = 325;
@@ -1572,6 +1584,8 @@ void set_seam(int k, int32_t s, int32_t cy) {
     g_seam_version++;
 }
 int seam_screen() { return g_seam_k.load(); }
+int seam_list() { return g_seam_shown.load(); }
+void seam_wrong() { g_seam_flip ^= 1; }
 bool wide_list() { return wide.shown; }
 
 void set_instant(bool on, bool threaded) {
@@ -1613,7 +1627,7 @@ extern "C" {
 void __real__ZN7melonDS5GPU3D6VBlankEv(melonDS::GPU3D*);
 void __wrap__ZN7melonDS5GPU3D6VBlankEv(melonDS::GPU3D* g) {
     if (gx::g_instant && g->FlushRequest) gx::meet(*g);
-    if (g->FlushRequest) gx::wide.shown = gx::wide.done;
+    if (g->FlushRequest) gx::wide.shown = gx::wide.done, gx::g_seam_shown = gx::g_seam_handed.load();
     __real__ZN7melonDS5GPU3D6VBlankEv(g);
 }
 void __real__ZN7melonDS5GPU3D5ResetEv(melonDS::GPU3D*);

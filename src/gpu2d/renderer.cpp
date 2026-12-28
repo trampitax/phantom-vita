@@ -162,6 +162,7 @@ void record_3d(const melonDS::GPU3D& g, gpu3d::Frame& f) {
     f.fog_offset = g.RenderFogOffset;
     f.fog_shift = g.RenderFogShift;
     std::memcpy(f.fog_density, g.RenderFogDensityTable, sizeof f.fog_density);
+    f.half = int8_t(gx::seam_list());
     f.polys.clear();
     f.verts.clear();
     for (melonDS::u32 i = 0; i < g.RenderNumPolygons; i++) {
@@ -441,6 +442,7 @@ private:
             std::memcpy(f->fog_density, g_3d_recorded.fog_density, sizeof f->fog_density);
             f->polys = g_3d_recorded.polys;
             f->verts = g_3d_recorded.verts;
+            f->half = g_3d_recorded.half;
             f->recorded = g_3d_recorded.recorded;
         }
         if (f->tex_version != g_tex_version || f->tex.size() != sizeof GPU.VRAMFlat_Texture) {

@@ -41,6 +41,7 @@ struct Frame {
     // which contents they hold: a renderer that holds these already need not take them again (0: not known)
     uint32_t tex_version = 0, pal_version = 0;
     uint64_t recorded = 0;  // how many frames were recorded before this one (0: none yet)
+    int8_t half = -1;       // the one camera (gx::seam_list): the screen its list was built for, -1 none
 };
 
 }  // namespace gpu3d

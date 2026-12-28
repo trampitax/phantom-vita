@@ -74,6 +74,10 @@ bool wide_list();
 // matrix built has it.
 void set_seam(int k, int32_t s, int32_t cy);
 int seam_screen();
+// The screen the list last handed over (to be drawn now) was built for: 0 top, 1 touch, -1 the one camera off. When the
+// picture turns out on the other screen, seam_wrong: the turns go the other way round.
+int seam_list();
+void seam_wrong();
 
 // Several, all from 0x04000440 to 0x0400053C and none a matrix's, if it takes them at once. False: none done.
 struct Word {

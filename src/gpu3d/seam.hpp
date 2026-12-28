@@ -1,0 +1,28 @@
+// The one camera (gx::set_seam): a scene the DS splits over both screens drawn as one picture. Each screen's list is
+// built with its view moved its own way, so both cover the two screens; the touch screen's list is drawn, with what
+// only the top screen's list has (a boss) added. The two lists are a frame apart and their cameras need not be quite
+// the same: what the top list has is placed by a map of the screen, fitted on the polygons both lists have (the same
+// polygon by its attributes, texture and texture coordinates). After phantom-tracks' ntr/seam_union.h and LinkFarore's
+// PH-PC-Recomp (gpu3d.c union_add_top; GPL-2.0-or-later).
+#pragma once
+
+#include "frame3d.hpp"
+
+namespace gpu3d {
+
+struct SeamFit {
+    int shared = 0;    // polygons both lists have (once each)
+    int inliers = 0;   // of their vertices, those where the map put them
+    int added = 0;     // polygons of the top list added
+    bool good = false;
+    double ax = 1, bx = 0, ay = 1, by = 0;  // touch = a * top + b, in screen pixels
+};
+
+// `out`: `touch` with what only `top` has, mapped. Keeps the last good map in `fit` when this one is not.
+void seam_merge(const Frame& touch, const Frame& top, Frame& out, SeamFit& fit);
+
+// Which screen the picture was shown on, against the screen its list was built for: false after a few wrong in a row
+// (then gx::seam_wrong()).
+bool seam_on_screen(int half, int screen);
+
+}  // namespace gpu3d
