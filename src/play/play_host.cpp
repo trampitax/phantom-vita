@@ -148,7 +148,8 @@ void PlayHost::input() {
     if (!menu_.open()) menu_.set_played(played());
     bool look = menu_.step(gpu2d::paused() || main_menu_, shown_, p);
     const int chosen = menu_.now().layout;
-    const int across = menu_.now().one_camera ? kOneCamera : kTwoScreens;
+    // (not the title: its two screens are two pictures, the logo over the sea)
+    const int across = menu_.now().one_camera && !main_menu_ ? kOneCamera : kTwoScreens;
     const int at = kLayout[chosen].over && gpu2d::two_screens() ? across : chosen;
     if (at != shown_) {
         shown_ = at, look = true;

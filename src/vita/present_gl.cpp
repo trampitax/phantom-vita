@@ -62,7 +62,13 @@ bool g_gpu3d = false;
 gpu3d::Frame g_frames3d[3];
 // The one camera (set_screens): the top screen's list kept, the touch screen's drawn with what only the top one has
 std::atomic<bool> g_one{false};
-gpu3d::Frame g_one_top, g_one_merged;
+gpu3d::Frame g_one_merged;
+// ...set aside by the emulation thread as it hands frames over (sink_publish; shown, they would not be): the newest of
+// them waits in g_tops[g_top_middle & 3], so the display, slower than the game, misses none (a boss left where an old
+// list had it)
+gpu3d::Frame g_tops[3];
+int g_top_write = 0, g_top_read = 2;
+std::atomic<int> g_top_middle{1};
 gpu3d::SeamFit g_one_fit;
 uint64_t g_one_merges = 0, g_one_good = 0, g_one_tops = 0, g_one_us = 0;
 gpu3d::Renderer g_r3d;
@@ -449,20 +455,19 @@ int thread_main(SceSize, void*) {
             g_read = g_middle.exchange(g_read) & 3;
             draw3d = &g_frames3d[g_read];
             if (g_one && g_composer_ok && g_gpu3d && g_data[g_read]->gpu3d && draw3d->half >= 0) {
-                gpu3d::Frame& f = g_frames3d[g_read];
-                const int screen = g_data[g_read]->lines.screen_swap[0] ? 0 : 1;
-                if (!gpu3d::seam_on_screen(f.half, screen)) gx::seam_wrong();
-                if (f.half == 0) {
-                    std::swap(g_one_top, f);  // (kept, not shown: the slot goes back with what was kept before)
-                    g_one_tops++;
-                    new_frame = false;
-                } else if (g_one_top.recorded) {
-                    const uint64_t tm = now_us();
-                    gpu3d::seam_merge(f, g_one_top, g_one_merged, g_one_fit);
-                    g_one_us += now_us() - tm;
-                    g_one_merges++;
-                    g_one_good += g_one_fit.good;
-                    draw3d = &g_one_merged;
+                if (draw3d->half == 0) {
+                    new_frame = false;  // (one handed over as the one camera began)
+                } else {
+                    if (g_top_middle.load() & kFresh) g_top_read = g_top_middle.exchange(g_top_read) & 3;
+                    const gpu3d::Frame& top = g_tops[g_top_read];
+                    if (top.recorded && top.half == 0) {
+                        const uint64_t tm = now_us();
+                        gpu3d::seam_merge(*draw3d, top, g_one_merged, g_one_fit);
+                        g_one_us += now_us() - tm;
+                        g_one_merges++;
+                        g_one_good += g_one_fit.good;
+                        draw3d = &g_one_merged;
+                    }
                 }
             } else if (g_composer_ok && g_gpu3d && g_repeat && g_dumps_left <= 0) {
                 if (!g_no_fine && g_scale_wanted.load() != g_r3d.scale()) g_same.forget();
@@ -620,6 +625,17 @@ int thread_main(SceSize, void*) {
 gpu2d::FrameData* sink_acquire(void*) { return g_up && g_composer_ok ? g_data[g_write] : nullptr; }
 gpu3d::Frame* sink_frame3d(void*) { return &g_frames3d[g_write]; }
 void sink_publish(void*) {
+    // The one camera: the top screen's list set aside, the frame not shown (engine A's picture is on the top screen).
+    if (g_one && g_gpu3d && g_data[g_write]->gpu3d && g_frames3d[g_write].half >= 0) {
+        gpu3d::Frame& f = g_frames3d[g_write];
+        if (!gpu3d::seam_on_screen(f.half, g_data[g_write]->lines.screen_swap[0] ? 0 : 1)) gx::seam_wrong();
+        if (f.half == 0) {
+            std::swap(f, g_tops[g_top_write]);  // (the slot keeps the vectors set aside before, to be written again)
+            g_top_write = g_top_middle.exchange(g_top_write | kFresh) & 3;
+            g_one_tops++;
+            return;
+        }
+    }
     const int old = g_middle.exchange(g_write | kFresh);
     if (old & kFresh) g_dropped++;
     g_write = old & 3;

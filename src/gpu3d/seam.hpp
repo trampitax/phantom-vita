@@ -16,13 +16,15 @@ struct SeamFit {
     int added = 0;     // polygons of the top list added
     bool good = false;
     double error = 0;  // the median, in screen pixels
-    // The map: the touch list's clip x, y, w from the top list's x, y, z, w (rows of 4; the two cameras' matrices make one
-    // such map exactly, as phantom-tracks' 4x4); and the touch list's viewport: pixels = a * clip / w + b.
-    double m[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1};
+    // The map: the touch list's clip x, y, z, w from the top list's (rows of 4; the two cameras' matrices make one such map
+    // exactly, as phantom-tracks' 4x4); and the touch list's viewport: pixels = a * clip / w + b.
+    double m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     double ax = 128, bx = 128, ay = -96, by = 96;
 };
 
-// `out`: `touch` with what only `top` has, mapped. Keeps the last good map in `fit` when this one is not.
+// `out`: `touch` with what only `top` has, mapped (its place and its depth). Keeps the last good map in `fit` when this one
+// is not. Keeps its working memory from one call to the next (one thread calls it): a frame's merge allocates nothing
+// once the lists stop growing, which leaves the heap whole for a save state's large blocks.
 void seam_merge(const Frame& touch, const Frame& top, Frame& out, SeamFit& fit);
 
 // Which screen the picture was shown on, against the screen its list was built for: false after a few wrong in a row
