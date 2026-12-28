@@ -9,6 +9,7 @@ OUT_DIR/
   recomp/       upstream's recompiler built for that system, and its config for the supported release
   toolchain/    VitaSDK's toolchain for that system, the snapshot the kit is built with, without what is not used
   python/       (Windows) Python's embeddable package, so nothing has to be installed
+  README.txt, LICENSE, NOTICE.md, the launcher
   SHA256SUMS.txt
 
 Nothing in it comes from a ROM. What is downloaded is pinned and checked against its SHA-256; it is kept in
@@ -122,6 +123,14 @@ def main():
         python(os.path.join(out, 'python'))
     launcher = 'Phantom Vita Builder.bat' if a.system == 'windows' else 'phantom-vita-builder.sh'
     shutil.copy2(os.path.join(SOURCE, 'builder', 'launchers', launcher), os.path.join(out, launcher))
+    # What it is, how to use it, and the licences of everything in it.
+    for name, src in (('README.txt', 'builder/README.txt'), ('LICENSE', 'LICENSE'), ('NOTICE.md', 'NOTICE.md')):
+        shutil.copy2(os.path.join(SOURCE, src), os.path.join(out, name))
+    if a.system == 'windows':  # (Notepad and old editors: CRLF)
+        path = os.path.join(out, 'README.txt')
+        text = open(path, encoding='utf-8').read()
+        with open(path, 'w', encoding='utf-8-sig', newline='\r\n') as f:
+            f.write(text)
     sums = []
     for folder, dirs, files in sorted(os.walk(out)):
         dirs.sort()
