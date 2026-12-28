@@ -121,6 +121,9 @@ Vita needs on top of it:
 
 The plan, the measurements and the faults met on the way are in [docs/PLAN.md](docs/PLAN.md).
 
+This port was written almost entirely by an AI (Claude, by Anthropic), directed, tested on real hardware and
+reviewed by myself.
+
 ## Building from source
 
 See [docs/BUILDING.md](docs/BUILDING.md).
@@ -140,8 +143,6 @@ See [docs/BUILDING.md](docs/BUILDING.md).
   places (named in the code where it did).
 
 The third-party code and its licences are listed in [NOTICE.md](NOTICE.md).
-
-Programmed with a great deal of help from AI.
 
 ## Licence
 
