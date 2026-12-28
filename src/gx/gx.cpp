@@ -198,6 +198,7 @@ int g_seam_applied = 0;
 int g_seam_half = 0;
 std::atomic<int> g_seam_flip{0}, g_seam_shown{-1};
 std::atomic<int> g_seam_handed{-1};
+std::atomic<bool> g_seam_narrowed{false};  // the one camera's last perspective narrowed (update_clip)
 
 INLINE int seam_half() { return g_seam_half ^ g_seam_flip.load(std::memory_order_relaxed); }
 
@@ -227,6 +228,15 @@ INLINE void update_clip(GPU3D& g) {
     copy_matrix(g.ClipMatrix, g.ProjMatrix);
     mult4x4(g.ClipMatrix, g.PosMatrix);
     seam_clip(g.ClipMatrix);
+    // The one camera in a wide picture: it fills the picture's width (project: `whole`). When the game did not widen this
+    // projection for it (a boss's camera need not be one the widescreen hook widens), x narrowed so the DS's 256
+    // pixels stay 256 and the margins show more of the scene, nothing stretched (phantom-tracks' ffcc_seam_narrow_x).
+    if (g_extra && g_seam_k.load(std::memory_order_relaxed) >= 0 && !wide.matrix) {
+        for (int r = 0; r < 4; r++) g.ClipMatrix[r * 4] = s32(s64(g.ClipMatrix[r * 4]) * 256 / (256 + 2 * g_extra));
+        if (g.ProjMatrix[11] != 0) g_seam_narrowed = true;
+    } else if (g.ProjMatrix[11] != 0) {
+        g_seam_narrowed = false;
+    }
 }
 
 // ---- vertices ----
@@ -408,7 +418,7 @@ INLINE void project(const GPU3D& g, Vertex& v, s32& depth) {
     if (!g_extra) {
         fine(v, fx, fy);
     } else {
-        const bool whole = wide.matrix && g.Viewport[0] <= 16 && g.Viewport[2] >= 240;
+        const bool whole = (wide.matrix || g_seam_k.load(std::memory_order_relaxed) >= 0) && g.Viewport[0] <= 16 && g.Viewport[2] >= 240;
         if (whole) {
             wide.seen = true;
             const double wx = across * (256 + 2 * g_extra) * (r * 0.5);
@@ -1586,6 +1596,7 @@ void set_seam(int k, int32_t s, int32_t cy) {
 int seam_screen() { return g_seam_k.load(); }
 int seam_list() { return g_seam_shown.load(); }
 void seam_wrong() { g_seam_flip ^= 1; }
+bool seam_narrowed() { return g_seam_narrowed.load(std::memory_order_relaxed); }
 bool wide_list() { return wide.shown; }
 
 void set_instant(bool on, bool threaded) {

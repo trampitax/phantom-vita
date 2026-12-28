@@ -462,6 +462,11 @@ int thread_main(SceSize, void*) {
                     const gpu3d::Frame& top = g_tops[g_top_read];
                     if (top.recorded && top.half == 0) {
                         const uint64_t tm = now_us();
+                        // (the textures handed to the merged frame, not copied: the slot takes the merged one's, with
+                        // their own versions, to be written again as it comes back)
+                        gpu3d::Frame& f = g_frames3d[g_read];
+                        std::swap(f.tex, g_one_merged.tex), std::swap(f.tex_version, g_one_merged.tex_version);
+                        std::swap(f.texpal, g_one_merged.texpal), std::swap(f.pal_version, g_one_merged.pal_version);
                         gpu3d::seam_merge(*draw3d, top, g_one_merged, g_one_fit);
                         g_one_us += now_us() - tm;
                         g_one_merges++;
@@ -505,6 +510,7 @@ int thread_main(SceSize, void*) {
                 by.pictures++;
                 if (profile) glFinish();
                 const uint64_t tc = now_us();
+                g_composer.set_engines(g_one ? 1 : 2);
                 g_composer.compose(d, tex3d);
                 if (profile) {
                     glFinish();

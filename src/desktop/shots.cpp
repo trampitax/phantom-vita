@@ -1,3 +1,4 @@
+#include <chrono>
 #include "shots.hpp"
 
 #include <cstdio>
@@ -44,7 +45,12 @@ void shot(const gpu2d::FrameData& d, const gpu3d::Frame& f, const std::string& p
         if (f.half == 0) top = f;
     }
     if (seam_on >= 0 && f.half == 1 && top.recorded) {
+        const auto t0 = std::chrono::steady_clock::now();
         gpu3d::seam_merge(f, top, merged, fit);
+        static double merge_us = 0;
+        merge_us += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+        if (fits % 60 == 0) std::fprintf(stderr, "seam: %.0f us a merge, %zu + %zu polygons\n", merge_us / double(fits + 1), f.polys.size(), top.polys.size());
+        merged.tex = f.tex, merged.texpal = f.texpal, merged.tex_version = f.tex_version, merged.pal_version = f.pal_version;
         if (++fits % 60 == 1)
             std::fprintf(stderr, "seam: shared %d inliers %d added %d good %d error %.2f px\n", fit.shared, fit.inliers, fit.added,
                          fit.good, fit.error);
@@ -65,8 +71,10 @@ void shot(const gpu2d::FrameData& d, const gpu3d::Frame& f, const std::string& p
         const gpu2d::Composer::Area a = composer.area(0);
         const int pitch = composer.width();
         seam_px.assign(size_t(kW) * kH * 3, 0);
-        // (the DS's 256 in the middle, 4:3: the wide margins are not drawn in a scene across both screens yet)
-        const int from = composer.margin() * a.scale, across = 256 * a.scale, w = kH * 4 / 3, left = (kW - w) / 2;
+        // (the DS's 256 in the middle, 4:3; wide, all of it over the display)
+        const bool wide = d.wide != 0;
+        const int from = wide ? 0 : composer.margin() * a.scale, across = wide ? a.w : 256 * a.scale;
+        const int w = wide ? kW : kH * 4 / 3, left = (kW - w) / 2;
         for (int y = 0; y < kH; y++)
             for (int x = left; x < left + w; x++) {
                 const uint32_t c = all[size_t(a.y + y * a.h / kH) * pitch + from + (x - left) * across / w];

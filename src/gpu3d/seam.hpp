@@ -22,7 +22,8 @@ struct SeamFit {
     double ax = 128, bx = 128, ay = -96, by = 96;
 };
 
-// `out`: `touch` with what only `top` has, mapped (its place and its depth). Keeps the last good map in `fit` when this one
+// `out`: `touch` with what only `top` has, mapped (its place and its depth); not its textures (tex, texpal and their
+// versions), which the caller gives it. Keeps the last good map in `fit` when this one
 // is not. Keeps its working memory from one call to the next (one thread calls it): a frame's merge allocates nothing
 // once the lists stop growing, which leaves the heap whole for a save state's large blocks.
 void seam_merge(const Frame& touch, const Frame& top, Frame& out, SeamFit& fit);

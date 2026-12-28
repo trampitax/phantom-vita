@@ -149,7 +149,8 @@ void PlayHost::input() {
     bool look = menu_.step(gpu2d::paused() || main_menu_, shown_, p);
     const int chosen = menu_.now().layout;
     // (not the title: its two screens are two pictures, the logo over the sea)
-    const int across = menu_.now().one_camera && !main_menu_ ? kOneCamera : kTwoScreens;
+    const bool can_wide = o_.wide && menu_.now().wide;
+    const int across = menu_.now().one_camera && !main_menu_ ? (can_wide ? kOneCameraWide : kOneCamera) : kTwoScreens;
     const int at = kLayout[chosen].over && gpu2d::two_screens() ? across : chosen;
     if (at != shown_) {
         shown_ = at, look = true;
@@ -169,15 +170,7 @@ void PlayHost::input() {
             }
         }
     } seam;
-    gx::set_seam(shown_ == kOneCamera ? seam.k : -1, seam.s, seam.cy);
-    // A finger on the one camera's picture: on the touch screen's buttons (the menu's bar along the bottom, the item at
-    // the top right), where it is; else on the scene, the touch screen's place in it, as it went down.
-    if (shown_ == kOneCamera && p.touching) {
-        if (on_scene_ < 0) on_scene_ = !(p.ty >= 160 || (p.tx >= 208 && p.ty < 40));
-        if (on_scene_) p.tx = (p.tx - kOneCameraX) * 2, p.ty = (p.ty - kOneCameraY) * 2;
-    } else {
-        on_scene_ = -1;
-    }
+    gx::set_seam(one_camera(shown_) ? seam.k : -1, seam.s, seam.cy);
     // (a scene across both screens draws the 3D at every refresh, not at one in three: it stays at the DS's size, as
     // one picture too)
     const bool fine = menu_.now().fine && kLayout[shown_].large;
@@ -189,16 +182,34 @@ void PlayHost::input() {
     }
     if (look) ui::play_look(shown_, menu_.view());
     if (o_.wide) {
-        const bool wide = kLayout[shown_].over && shown_ != kOneCamera && menu_.now().wide;
+        const bool wide = kLayout[shown_].over && shown_ != kOneCamera && menu_.now().wide;  // (kOneCameraWide: yes)
         ph::set_wide_extra(wide ? gpu2d::kWideExtra : 0);
         gpu2d::wide_layout(wide, message);
     }
     const gpu2d::Hud* const hud = gpu2d::wide_hud();
     moves_.set_aim_speed(aim_speed(menu_.now().aim));
-    moves_.set_wide(hud ? 256.0f / (256 + 2 * gpu2d::kWideExtra) : 1.0f);
+    constexpr float kE = float(gpu2d::kWideExtra), kAcross = 256 + 2 * kE;
+    // The one camera in a wide picture, its scene narrowed to it (gx::seam_narrowed): the game's view is the picture's
+    // middle 256 pixels, not all of it.
+    const bool one = one_camera(shown_), narrowed = one && hud && gx::seam_narrowed();
+    one_wide_ = one && hud ? (narrowed ? 2 : 1) : 0;
+    moves_.set_wide(hud && !narrowed ? 256.0f / kAcross : 1.0f);
     // (a finger's place comes as if the 256 pixels went over the whole display)
-    if (p.touching && hud)
-        p.tx = gpu2d::wide_touch(*hud, gpu2d::wide_flat(), (p.tx + 0.5f) * (256 + 2 * gpu2d::kWideExtra) / 256 - gpu2d::kWideExtra, p.ty + 0.5f);
+    const float on_display = p.tx + 0.5f;                                       // (so: of 256 over the display)
+    const float in_picture = hud ? on_display * kAcross / 256 - kE : on_display;  // (the DS's pixels of the picture's middle 256)
+    if (p.touching && hud) p.tx = gpu2d::wide_touch(*hud, gpu2d::wide_flat(), in_picture, p.ty + 0.5f);
+    // A finger on the one camera's picture: on the touch screen's buttons (the menu's bar along the bottom, the item at
+    // the top right), where it is; else on the scene, at the touch screen's place in it (its middle quarter, the lower
+    // half: the view seen from twice as far, moved up a screen), as it went down.
+    if (one && p.touching) {
+        if (on_scene_ < 0) on_scene_ = !(p.ty >= 160 || (p.tx >= 208 && p.ty < 40));
+        if (on_scene_) {
+            const float x = hud && !narrowed ? on_display : in_picture;  // (the game's own widened view: its 256 over all of it)
+            p.tx = int(std::floor((x - kOneCameraX) * 2)), p.ty = (p.ty - kOneCameraY) * 2;
+        }
+    } else {
+        on_scene_ = -1;
+    }
     uint32_t held = p.buttons;
     uint32_t pressed = held & ~held_;
     held_ = held;
@@ -257,9 +268,11 @@ void PlayHost::show_aim() {
     marks_shown_ = h.shown;
     Mark m[kMostMarks];
     int n = 0;
-    const bool one = shown_ == kOneCamera;  // (the touch screen at half its size in the picture)
+    const bool one = one_camera(shown_);  // (the touch screen at half its size in the picture)
     const auto add = [&](float x, float y, float size, bool bright) {
         if (one) x = kOneCameraX + x / 2, y = kOneCameraY + y / 2, size /= 2;
+        // (marks go on as if the 256 pixels went over the whole display: narrowed, the game's are the middle 256)
+        if (one_wide_ == 2) x = (x + gpu2d::kWideExtra) * 256 / (256 + 2 * gpu2d::kWideExtra);
         if (n < kMostMarks && x >= 0 && x <= 255 && y >= 0 && y <= 191) m[n++] = {x, y, size, bright};
     };
     if (h.shown) {

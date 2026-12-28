@@ -54,16 +54,14 @@ bool line(const std::vector<double>& from, const std::vector<double>& to, const 
 }  // namespace
 
 void seam_merge(const Frame& touch, const Frame& top, Frame& out, SeamFit& fit) {
-    // (all of `touch`; its textures only when they changed: they are large, and the same most frames)
+    // (all of `touch` but its textures, which are large: the caller gives `out` those, and their versions)
     out.dispcnt = touch.dispcnt, out.alpha_ref = touch.alpha_ref;
     out.clear_attr1 = touch.clear_attr1, out.clear_attr2 = touch.clear_attr2;
     std::memcpy(out.toon, touch.toon, sizeof out.toon), std::memcpy(out.edge, touch.edge, sizeof out.edge);
     out.fog_color = touch.fog_color, out.fog_offset = touch.fog_offset, out.fog_shift = touch.fog_shift;
     std::memcpy(out.fog_density, touch.fog_density, sizeof out.fog_density);
     out.verts = touch.verts;
-    if (!touch.tex_version || out.tex_version != touch.tex_version || out.tex.size() != touch.tex.size()) out.tex = touch.tex;
-    if (!touch.pal_version || out.pal_version != touch.pal_version || out.texpal.size() != touch.texpal.size()) out.texpal = touch.texpal;
-    out.tex_version = touch.tex_version, out.pal_version = touch.pal_version, out.recorded = touch.recorded;
+    out.recorded = touch.recorded;
     out.half = 1;
     static Keys in_touch, in_top;
     keys(touch, in_touch), keys(top, in_top);
@@ -72,8 +70,10 @@ void seam_merge(const Frame& touch, const Frame& top, Frame& out, SeamFit& fit) 
         static std::vector<double> nx, ny, sx, sy;
         static std::vector<char> all;
         nx.clear(), ny.clear(), sx.clear(), sy.clear();
-        for (const Vertex& v : touch.verts)
-            if (v.clip[3] > 0)
+        // (a hundred or so of them: the viewport is the same for all)
+        const size_t step = std::max<size_t>(1, touch.verts.size() / 128);
+        for (size_t i = 0; i < touch.verts.size(); i += step)
+            if (const Vertex& v = touch.verts[i]; v.clip[3] > 0)
                 nx.push_back(double(v.clip[0]) / v.clip[3]), ny.push_back(double(v.clip[1]) / v.clip[3]),
                     sx.push_back(px(v, false)), sy.push_back(px(v, true));
         all.assign(nx.size(), 1);
@@ -106,6 +106,13 @@ void seam_merge(const Frame& touch, const Frame& top, Frame& out, SeamFit& fit) 
         }
     }
     fit.shared = shared;
+    // (a map of 16 numbers needs no more than a couple of hundred of them: every so many kept, across the picture)
+    if (pairs.size() > 192) {
+        const size_t step = pairs.size() / 160;
+        size_t n = 0;
+        for (size_t i = 0; i < pairs.size(); i += step) pairs[n++] = pairs[i];
+        pairs.resize(n);
+    }
     // Where `m` puts a top vertex on the touch list's screen; false behind the camera.
     const auto place = [&fit](const double* m, const double* u, double& x, double& y) {
         const double cx = m[0] * u[0] + m[1] * u[1] + m[2] * u[2] + m[3] * u[3];
@@ -115,14 +122,15 @@ void seam_merge(const Frame& touch, const Frame& top, Frame& out, SeamFit& fit) 
         x = fit.ax * cx / cw + fit.bx, y = fit.ay * cy / cw + fit.by;
         return true;
     };
-    // As LinkFarore's: fit, keep what lands within the median error (1.5 pixels at least), fit again. Each of the three
+    // As LinkFarore's: fit, keep what lands within the median error (1.5 pixels at least), fit again (three times: the
+    // map is exact, what is off is a polygon matched wrongly, gone at the first cut). Each of the three
     // rows by least squares (its normal equations; a little held towards nothing, for a scene all on one plane).
     static std::vector<char> keep;
     keep.assign(pairs.size(), 1);
     double m[16];
     bool ok = pairs.size() >= 16;
     double median = 0;
-    for (int round = 0; ok && round < 5; round++) {
+    for (int round = 0; ok && round < 3; round++) {
         double ata[4][4] = {}, atb[4][4] = {};
         int n = 0;
         for (size_t i = 0; i < pairs.size(); i++) {
@@ -166,12 +174,12 @@ void seam_merge(const Frame& touch, const Frame& top, Frame& out, SeamFit& fit) 
             double x = 0, y = 0;
             const double* v = pairs[i].v;
             const double tx = fit.ax * v[0] / v[3] + fit.bx, ty = fit.ay * v[1] / v[3] + fit.by;
-            err[i] = place(m, pairs[i].u, x, y) ? std::hypot(x - tx, y - ty) : 1e9;
+            err[i] = place(m, pairs[i].u, x, y) ? (x - tx) * (x - tx) + (y - ty) * (y - ty) : 1e18;  // (squared)
         }
         sorted = err;
         std::nth_element(sorted.begin(), sorted.begin() + long(sorted.size() / 2), sorted.end());
-        median = sorted[sorted.size() / 2];
-        const double limit = std::max(1.5, median);
+        median = std::sqrt(sorted[sorted.size() / 2]);
+        const double limit = std::max(1.5, median) * std::max(1.5, median);
         int in = 0;
         for (size_t i = 0; i < pairs.size(); i++) in += (keep[i] = err[i] <= limit);
         fit.inliers = in;

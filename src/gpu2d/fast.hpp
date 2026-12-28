@@ -35,6 +35,9 @@ public:
 
     // Into fbo (out_width() x out_height(), as Composer's picture). tex3d: the 3D layer with d.gpu3d (else d.out3d is uploaded).
     void compose(const FrameData& d, unsigned tex3d, unsigned fbo);
+    // Engine A's lines alone (1), or both (2): the one camera shows A's screen only, and B's (the top screen's captured
+    // picture, a BG drawn again each frame) would cost the CPU for nothing.
+    void set_engines(int n) { engines_ = n; }
 
     // Pictures' lines (v0-v1 of each one's height) as they are into rows y0-y1 of the framebuffer, `height` rows high: together
     // all of it (what a pass leaves undrawn is not counted on to stay: the Vita's GPU draws in tiles).
@@ -71,6 +74,7 @@ private:
     void merge(const FrameData& d, unsigned fbo);
 
     int extra_ = 0, width_ = 256, scale_ = 1;
+    int engines_ = 2;
     unsigned fine_ = 0, fine_fbo_ = 0;  // BG 0's picture, whichever engine's, where it is finer: the 3D is BG 0
     unsigned copy_ = 0, clip_ = 0;
     struct Merge {  // the merge's programs: for every layer; where one at most can show

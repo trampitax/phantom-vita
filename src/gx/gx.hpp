@@ -78,6 +78,9 @@ int seam_screen();
 // picture turns out on the other screen, seam_wrong: the turns go the other way round.
 int seam_list();
 void seam_wrong();
+// In a wide picture: whether the one camera's scene was narrowed to it (the game's projection not widened: its 256 pixels
+// are the picture's middle 256), else the game's own widened view fills the picture.
+bool seam_narrowed();
 
 // Several, all from 0x04000440 to 0x0400053C and none a matrix's, if it takes them at once. False: none done.
 struct Word {

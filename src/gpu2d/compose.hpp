@@ -52,6 +52,8 @@ public:
     // How many times finer than the DS's engine A's picture is from the next one on, where the fast way makes it (FastComposer::set_scale):
     // to go with a 3D picture as fine.
     bool set_scale(int scale);
+    // The fast way: engine A's lines alone (1) or both (2) (FastComposer::set_engines).
+    void set_engines(int n) { fast_.set_engines(n); }
     // Of the last: the texture's size, and where in it an engine's picture is (with its margins), `scale` of its pixels to one of the DS's.
     int width() const { return (256 + 2 * margin()) * last_; }
     int height() const { return 192 * last_ + 192; }

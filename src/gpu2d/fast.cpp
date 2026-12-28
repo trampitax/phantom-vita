@@ -272,7 +272,7 @@ const FastComposer::Picture& FastComposer::picture(const FrameData& d, const BgS
 
 void FastComposer::sprites(const FrameData& d) {
     bool changed = false;
-    for (int e = 0; e < 2; e++) {
+    for (int e = 0; e < engines_; e++) {
         Sprites& h = held_[e];
         const uint32_t vram = d.version[e == 0 ? kObjA : kObjB], ext = d.version[e == 0 ? kObjExtA : kObjExtB];
         const uint8_t *oam = d.oam + e * 0x400, *pal = d.palette + e * 0x400 + 0x200;
@@ -338,7 +338,7 @@ void FastComposer::backgrounds(const FrameData& d, unsigned tex3d) {
             v(x1, y0, u1, v1), v(x1, y1, u1, v1 + dv), v(x0, y1, u0, v2);
             pieces.back().count += 6;
         };
-        for (int e = 0; e < 2; e++) {
+        for (int e = 0; e < engines_; e++) {
             const EngineLine* lines = e == 0 ? d.lines.a : d.lines.b;
             for (int y = 0; y < 192;) {
                 const EngineLine& l = lines[y];
@@ -526,7 +526,7 @@ void FastComposer::merge(const FrameData& d, unsigned fbo) {
     std::vector<Span> now, last;
     std::vector<Piece> pieces;
     verts_.clear();
-    for (int e = 0; e < 2; e++) {
+    for (int e = 0; e < engines_; e++) {
         const EngineLine* lines = e == 0 ? d.lines.a : d.lines.b;
         int start = 0;
         last.clear();

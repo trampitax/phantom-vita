@@ -20,7 +20,9 @@ constexpr int kTwoScreens = 2;  // (both the same) in place of an `over` one whi
 // ...or, chosen in the options, that scene as one picture (gx::set_seam, gpu3d/seam.hpp): the touch screen's, its 3D seen
 // from twice as far and moved up a screen, so the top screen's is in it too; the display's height, at 4:3
 constexpr int kOneCamera = 4;
-constexpr Layout kLayout[kLayouts + 1] = {
+constexpr int kOneCameraWide = 5;  // (wide: the whole display, the scene's sides beyond the DS's 256 shown)
+inline bool one_camera(int layout) { return layout == kOneCamera || layout == kOneCameraWide; }
+constexpr Layout kLayout[kLayouts + 2] = {
     // the bottom one over the whole display, stretched (a third wider than it should be), the top one, the map, in the corner
     // the game leaves free
     {{712, 8, 240, 180}, {0, 0, 960, 544}, {712, 194, 240, 112}, true, true},
@@ -28,6 +30,7 @@ constexpr Layout kLayout[kLayouts + 1] = {
     {{0, 92, 480, 360}, {480, 92, 480, 360}, {8, 466, 944, 76}},       // both the same
     {{0, 2, 720, 540}, {720, 2, 240, 180}, {728, 196, 232, 346}},      // the top one large: the map
     {{712, 8, 240, 180}, {117, 0, 726, 544}, {847, 8, 112, 112}, true, true},  // the one camera (the top one not shown)
+    {{712, 8, 240, 180}, {0, 0, 960, 544}, {400, 8, 240, 112}, true, true},    // ...wide
 };
 // Where the touch screen is in the one camera's picture, in its DS pixels: (64, 96) to (192, 192). A finger there, from the
 // picture's pixels to the touch screen's (and the other way, for marks over it).
