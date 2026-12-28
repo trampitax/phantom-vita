@@ -16,6 +16,7 @@ struct Settings {
     int map_opacity = 60;  // per cent
     int layout = 0;        // kLayout
     bool wide = true;      // that layout wide; else the DS's picture stretched
+    bool one_camera = true;  // that layout: a scene across both screens (a boss) as one picture (kOneCamera), else the two
     bool fine = true;      // the 3D at twice the DS's size, where that is worth it (kLayout's `large`)
     bool fps = true;
     int aim = 4;           // how fast a stick moves an item's aim, 1 to kAimSteps

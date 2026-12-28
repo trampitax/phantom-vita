@@ -76,6 +76,7 @@ private:
     Sea sea_;
     bool aimed_ = false;  // the right stick was an item's, and is not back at rest
     bool marks_shown_ = false;
+    int on_scene_ = -1;  // the one camera: the finger down is on the scene (1), on a button (0), none (-1)
     Pacer pacer_;
     Menu menu_;
     bool main_menu_ = false;

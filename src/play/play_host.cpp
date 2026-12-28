@@ -148,30 +148,38 @@ void PlayHost::input() {
     if (!menu_.open()) menu_.set_played(played());
     bool look = menu_.step(gpu2d::paused() || main_menu_, shown_, p);
     const int chosen = menu_.now().layout;
-    const int at = kLayout[chosen].over && gpu2d::two_screens() ? kTwoScreens : chosen;
+    const int across = menu_.now().one_camera ? kOneCamera : kTwoScreens;
+    const int at = kLayout[chosen].over && gpu2d::two_screens() ? across : chosen;
     if (at != shown_) {
         shown_ = at, look = true;
         char buf[60];
         std::snprintf(buf, sizeof buf, "# screens %d at %.1f s\n", at, (last_ - start_) / 1000);
         keeper_.log(buf);
     }
-    // The one camera (a test: PH_SEAM=s,cy,k, e.g. 2,1,0): a scene across both screens as one picture.
+    // The one camera: a scene across both screens as one picture (PH_SEAM=s,cy,k on the desktop, to try other framings).
     static const struct Seam {
-        bool on = false;
-        int k = 0;
+        int k = 1;
         int32_t s = 0x2000, cy = 0x1000;
         Seam() {
             if (const char* e = std::getenv("PH_SEAM")) {
                 float fs = 2, fc = 1;
-                int fk = 0;
-                if (std::sscanf(e, "%f,%f,%d", &fs, &fc, &fk) >= 1) on = true;
-                s = int32_t(fs * 4096), cy = int32_t(fc * 4096), k = fk;
+                int fk = 1;
+                if (std::sscanf(e, "%f,%f,%d", &fs, &fc, &fk) >= 1) s = int32_t(fs * 4096), cy = int32_t(fc * 4096), k = fk;
             }
         }
     } seam;
-    gx::set_seam(seam.on && gpu2d::two_screens() ? seam.k : -1, seam.s, seam.cy);
-    // (a scene across both screens draws the 3D at every refresh, not at one in three: it stays at the DS's size)
-    const bool fine = menu_.now().fine && (gpu2d::two_screens() ? seam.on : kLayout[shown_].large);
+    gx::set_seam(shown_ == kOneCamera ? seam.k : -1, seam.s, seam.cy);
+    // A finger on the one camera's picture: on the touch screen's buttons (the menu's bar along the bottom, the item at
+    // the top right), where it is; else on the scene, the touch screen's place in it, as it went down.
+    if (shown_ == kOneCamera && p.touching) {
+        if (on_scene_ < 0) on_scene_ = !(p.ty >= 160 || (p.tx >= 208 && p.ty < 40));
+        if (on_scene_) p.tx = (p.tx - kOneCameraX) * 2, p.ty = (p.ty - kOneCameraY) * 2;
+    } else {
+        on_scene_ = -1;
+    }
+    // (a scene across both screens draws the 3D at every refresh, not at one in three: it stays at the DS's size, as
+    // one picture too)
+    const bool fine = menu_.now().fine && kLayout[shown_].large;
     if (fine != menu_.view().fine) {
         menu_.set_fine(fine), look = true;
         char buf[60];
@@ -180,7 +188,7 @@ void PlayHost::input() {
     }
     if (look) ui::play_look(shown_, menu_.view());
     if (o_.wide) {
-        const bool wide = kLayout[shown_].over && menu_.now().wide;
+        const bool wide = kLayout[shown_].over && shown_ != kOneCamera && menu_.now().wide;
         ph::set_wide_extra(wide ? gpu2d::kWideExtra : 0);
         gpu2d::wide_layout(wide, message);
     }
@@ -248,7 +256,9 @@ void PlayHost::show_aim() {
     marks_shown_ = h.shown;
     Mark m[kMostMarks];
     int n = 0;
+    const bool one = shown_ == kOneCamera;  // (the touch screen at half its size in the picture)
     const auto add = [&](float x, float y, float size, bool bright) {
+        if (one) x = kOneCameraX + x / 2, y = kOneCameraY + y / 2, size /= 2;
         if (n < kMostMarks && x >= 0 && x <= 255 && y >= 0 && y <= 191) m[n++] = {x, y, size, bright};
     };
     if (h.shown) {

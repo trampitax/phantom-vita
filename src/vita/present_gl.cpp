@@ -18,6 +18,8 @@
 #include "same.hpp"
 #include "renderer.hpp"
 #include "shader_cache.hpp"
+#include "../gpu3d/seam.hpp"
+#include "../gx/gx.hpp"
 
 namespace present {
 
@@ -58,6 +60,11 @@ bool g_composer_ok = false;
 // GPU step 3 (set_compose's gpu3d): each slot's 3D frame, drawn by the present thread before the composition
 bool g_gpu3d = false;
 gpu3d::Frame g_frames3d[3];
+// The one camera (set_screens): the top screen's list kept, the touch screen's drawn with what only the top one has
+std::atomic<bool> g_one{false};
+gpu3d::Frame g_one_top, g_one_merged;
+gpu3d::SeamFit g_one_fit;
+uint64_t g_one_merges = 0, g_one_good = 0, g_one_tops = 0, g_one_us = 0;
 gpu3d::Renderer g_r3d;
 bool g_r3d_ok = false;
 uint64_t g_r3d_us = 0;
@@ -435,11 +442,29 @@ int thread_main(SceSize, void*) {
         // bottom screen.)
         const uint64_t tw = now_us();
         bool new_frame = g_middle.load() & kFresh;
+        const gpu3d::Frame* draw3d = nullptr;  // the 3D to draw with the frame
         const bool new_panel = g_panel_dirty->exchange(false);
         const bool new_look = g_look_changed.exchange(false);
         if (new_frame && g_compose) {
             g_read = g_middle.exchange(g_read) & 3;
-            if (g_composer_ok && g_gpu3d && g_repeat && g_dumps_left <= 0) {
+            draw3d = &g_frames3d[g_read];
+            if (g_one && g_composer_ok && g_gpu3d && g_data[g_read]->gpu3d && draw3d->half >= 0) {
+                gpu3d::Frame& f = g_frames3d[g_read];
+                const int screen = g_data[g_read]->lines.screen_swap[0] ? 0 : 1;
+                if (!gpu3d::seam_on_screen(f.half, screen)) gx::seam_wrong();
+                if (f.half == 0) {
+                    std::swap(g_one_top, f);  // (kept, not shown: the slot goes back with what was kept before)
+                    g_one_tops++;
+                    new_frame = false;
+                } else if (g_one_top.recorded) {
+                    const uint64_t tm = now_us();
+                    gpu3d::seam_merge(f, g_one_top, g_one_merged, g_one_fit);
+                    g_one_us += now_us() - tm;
+                    g_one_merges++;
+                    g_one_good += g_one_fit.good;
+                    draw3d = &g_one_merged;
+                }
+            } else if (g_composer_ok && g_gpu3d && g_repeat && g_dumps_left <= 0) {
                 if (!g_no_fine && g_scale_wanted.load() != g_r3d.scale()) g_same.forget();
                 const gpu3d::Frame& f = g_frames3d[g_read];
                 if (g_same.next(*g_data[g_read], f.recorded, f.tex_version, f.pal_version)) {
@@ -466,7 +491,7 @@ int thread_main(SceSize, void*) {
                     follow_scale();
                     g_r3d.set_profile(profile);
                     const uint64_t t3 = now_us();
-                    g_r3d.draw(g_frames3d[g_read]);
+                    g_r3d.draw(*draw3d);
                     tex3d = g_r3d.texture();
                     g_r3d_us += now_us() - t3;
                 }
@@ -632,8 +657,9 @@ void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool 
     gpu2d::set_gpu_3d(gpu3d);
 }
 
-void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity, bool wide, int scale) {
+void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity, bool wide, int scale, bool one) {
     g_scale_wanted = scale;
+    g_one = one;
     g_look_changed = true;
     sceKernelSignalSema(g_ready, 1);
     pthread_mutex_lock(&g_rects_mutex);
@@ -717,6 +743,15 @@ std::string report() {
                       "display: the 2D composed on the GPU (gpu2d); per frame composed, ms: submitting %.2f "
                       "(the frame's data written in, the passes queued; the GPU's own time shows in the next wait)\n",
                       g_presents ? g_compose_us / double(g_presents) / 1000.0 : 0.0);
+        r += buf;
+    }
+    if (g_one_merges || g_one_tops) {
+        std::snprintf(buf, sizeof buf,
+                      "display: the one camera: %llu top lists kept, %llu merged (%llu fitted well; the last: %d shared, %d "
+                      "added, x %.3f %+.1f, y %.3f %+.1f), %.2f ms a merge\n",
+                      static_cast<unsigned long long>(g_one_tops), static_cast<unsigned long long>(g_one_merges),
+                      static_cast<unsigned long long>(g_one_good), g_one_fit.shared, g_one_fit.added, g_one_fit.ax, g_one_fit.bx,
+                      g_one_fit.ay, g_one_fit.by, g_one_merges ? g_one_us / double(g_one_merges) / 1000.0 : 0.0);
         r += buf;
     }
     if (g_compose) {

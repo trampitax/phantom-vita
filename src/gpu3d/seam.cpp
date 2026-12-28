@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <unordered_map>
 #include <vector>
 
@@ -46,7 +47,16 @@ bool line(const std::vector<double>& from, const std::vector<double>& to, const 
 }  // namespace
 
 void seam_merge(const Frame& touch, const Frame& top, Frame& out, SeamFit& fit) {
-    out = touch;
+    // (all of `touch`; its textures only when they changed: they are large, and the same most frames)
+    out.dispcnt = touch.dispcnt, out.alpha_ref = touch.alpha_ref;
+    out.clear_attr1 = touch.clear_attr1, out.clear_attr2 = touch.clear_attr2;
+    std::memcpy(out.toon, touch.toon, sizeof out.toon), std::memcpy(out.edge, touch.edge, sizeof out.edge);
+    out.fog_color = touch.fog_color, out.fog_offset = touch.fog_offset, out.fog_shift = touch.fog_shift;
+    std::memcpy(out.fog_density, touch.fog_density, sizeof out.fog_density);
+    out.polys = touch.polys, out.verts = touch.verts;
+    if (!touch.tex_version || out.tex_version != touch.tex_version || out.tex.size() != touch.tex.size()) out.tex = touch.tex;
+    if (!touch.pal_version || out.pal_version != touch.pal_version || out.texpal.size() != touch.texpal.size()) out.texpal = touch.texpal;
+    out.tex_version = touch.tex_version, out.pal_version = touch.pal_version, out.recorded = touch.recorded;
     out.half = 1;
     const auto in_touch = keys(touch), in_top = keys(top);
     // The fit: the vertices of the polygons both lists have once.
