@@ -33,6 +33,11 @@ struct Sink {
     FrameData* (*acquire)(void* user) = nullptr;
     void (*publish)(void* user) = nullptr;
     gpu3d::Frame* (*frame3d)(void* user) = nullptr;
+    // The one camera (gx::set_seam): a frame whose 3D is the top screen's list is not shown, its list only set aside.
+    // top3d, given the screen engine A showed it on (0 top, 1 touch): where it goes, or null to hand the frame over as
+    // any other; then publish_top. (Nothing else of the frame is taken: half the frames' copying saved.)
+    gpu3d::Frame* (*top3d)(void* user, int screen) = nullptr;
+    void (*publish_top)(void* user) = nullptr;
     void* user = nullptr;
 };
 void set_sink(const Sink& sink);

@@ -240,6 +240,7 @@ struct Args {
         else if (k == "shots") shots = v;
         else if (k == "layout") settings.layout = std::clamp(v, 0, play::kLayouts - 1);
         else if (k == "fine") settings.fine = v != 0;
+        else if (k == "one_camera") settings.one_camera = v != 0;
         else if (k == "language") language = std::clamp(v, 0, 5);
         else if (k == "pace") pace = v != 0;
         else return false;

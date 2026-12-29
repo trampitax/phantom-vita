@@ -629,6 +629,16 @@ int thread_main(SceSize, void*) {
 
 // The renderer's sink (gpu2d::set_sink), on the emulation thread: the slot it writes, then handed over as frame() does.
 gpu2d::FrameData* sink_acquire(void*) { return g_up && g_composer_ok ? g_data[g_write] : nullptr; }
+// (the one camera: a top screen's list, set aside)
+gpu3d::Frame* sink_top3d(void*, int screen) {
+    if (!g_one || !g_up || !g_composer_ok) return nullptr;
+    if (!gpu3d::seam_on_screen(0, screen)) gx::seam_wrong();
+    return &g_tops[g_top_write];
+}
+void sink_publish_top(void*) {
+    g_top_write = g_top_middle.exchange(g_top_write | kFresh) & 3;
+    g_one_tops++;
+}
 gpu3d::Frame* sink_frame3d(void*) { return &g_frames3d[g_write]; }
 void sink_publish(void*) {
     // The one camera: the top screen's list set aside, the frame not shown (engine A's picture is on the top screen).
@@ -674,7 +684,7 @@ void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool 
     gpu2d::Sink sink;
     sink.acquire = &sink_acquire;
     sink.publish = &sink_publish;
-    if (gpu3d) sink.frame3d = &sink_frame3d;
+    if (gpu3d) sink.frame3d = &sink_frame3d, sink.top3d = &sink_top3d, sink.publish_top = &sink_publish_top;
     gpu2d::set_sink(sink);
     gpu2d::set_gpu_3d(gpu3d);
 }

@@ -360,7 +360,13 @@ public:
             if (g_record_3d) g_3d[g_data_back] = g_3d_recorded;
             g_data_ready = true;
         } else if (g_mode == Mode::Gpu) {
-            if (whole) {
+            gpu3d::Frame* top = whole && gpu_3d() && g_sink.top3d && g_3d_recorded.half == 0
+                                    ? g_sink.top3d(g_sink.user, g_frames[g_back].screen_swap[0] ? 0 : 1)
+                                    : nullptr;
+            if (top) {
+                take_3d_into(top);
+                g_sink.publish_top(g_sink.user);
+            } else if (whole) {
                 if (FrameData* d = g_sink.acquire ? g_sink.acquire(g_sink.user) : nullptr) {
                     fill(*d);
                     d->frame = g_stats.frames + 1;
@@ -428,8 +434,9 @@ private:
     // last had it. (fill reads the X scroll and the abort, as GetLine would.)
     void take_3d(FrameData& d) {
         (void)d;
-        gpu3d::Frame* f = g_sink.frame3d ? g_sink.frame3d(g_sink.user) : nullptr;
-        if (!f) return;
+        if (gpu3d::Frame* f = g_sink.frame3d ? g_sink.frame3d(g_sink.user) : nullptr) take_3d_into(f);
+    }
+    void take_3d_into(gpu3d::Frame* f) {
         if (f->recorded != g_3d_recorded.recorded) {  // (else it holds this one already)
             f->dispcnt = g_3d_recorded.dispcnt;
             f->alpha_ref = g_3d_recorded.alpha_ref;
