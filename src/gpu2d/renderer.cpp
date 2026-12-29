@@ -78,6 +78,7 @@ uint8_t g_bottom_oam[1024];
 // had it: the sink hands out a few FrameData in turn (present_gl.cpp: three), so each remembers the version of each
 // region it holds. (Copying all of them every frame, 1.1 MiB, cost the emulation thread a few ms.)
 uint32_t g_region_version[kRegions] = {1, 1, 1, 1, 1, 1, 1, 1};
+bool g_engine_b = true;  // set_engine_b
 struct Held {
     const FrameData* d = nullptr;
     uint32_t version[kRegions] = {};
@@ -144,6 +145,8 @@ void take(melonDS::GPU& gpu, FrameData& d) {
         if (changed[r]) g_region_version[r]++;
         d.version[r] = g_region_version[r];
         if (h.version[r] == g_region_version[r]) continue;
+        // (engine B's, while nothing composes it: copied when it is wanted again, its version still not this frame's)
+        if (!g_engine_b && (r == kBgB || r == kObjB || r == kBgExtB || r == kObjExtB)) continue;
         std::memcpy(copies[r].dst, copies[r].src, copies[r].size);
         h.version[r] = g_region_version[r];
         g_stats.region_copies++;
@@ -528,6 +531,7 @@ private:
 void set_mode(Mode mode) { g_mode = mode; }
 void set_sink(const Sink& sink) { g_sink = sink; }
 void set_wide_pictures(bool on) { g_wide.pictures = on; }
+void set_engine_b(bool wanted) { g_engine_b = wanted; }
 void wide_layout(bool on, bool message) { g_wide.layout = on, g_wide.message = message; }
 const Hud* wide_hud() { return g_wide.now ? &g_wide.hud : nullptr; }
 bool wide_flat() { return g_wide.flat; }

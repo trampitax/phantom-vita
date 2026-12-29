@@ -692,6 +692,7 @@ void set_compose(bool flip, int dumps, int every, std::string dump_prefix, bool 
 void set_screens(const play::Rect& top, const play::Rect& bottom, float top_opacity, bool wide, int scale, bool one) {
     g_scale_wanted = scale;
     g_one = one;
+    gpu2d::set_engine_b(!one);
     g_look_changed = true;
     sceKernelSignalSema(g_ready, 1);
     pthread_mutex_lock(&g_rects_mutex);

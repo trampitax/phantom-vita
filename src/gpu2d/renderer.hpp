@@ -71,6 +71,9 @@ const uint8_t* bottom_sprites();
 // gx::set_wide_extra). wide_layout, at any time: whether engine A, on the bottom screen, may be shown so now; message: a conversation.
 void set_wide_pictures(bool on);
 void wide_layout(bool on, bool message);
+// Whether engine B's lines are composed (the one camera shows engine A's alone): else its VRAM is not copied into the
+// frames handed over (the top screen's captured picture, rewritten every frame), until it is wanted again.
+void set_engine_b(bool wanted);
 // Engine A's sprites as moved in the frame last taken, if it is a wide one; else null. The emulation's thread.
 const Hud* wide_hud();
 bool wide_flat();  // and whether something lies over the middle of it, to be touched where it is seen (a message, the pause)
