@@ -97,23 +97,38 @@ Held& held(const FrameData& d) {
 }
 
 void take(melonDS::GPU& gpu, FrameData& d) {
-    bool changed[kRegions];
+    // (only ours reads the dirty state in Mode::Gpu; with melonDS's software 2D drawing too, it takes it first)
+    const bool always = g_mode != Mode::Gpu;
+    // Engine B's, while nothing composes it (set_engine_b), or while it shows nothing but the picture captured the frame
+    // before, for a few frames now (the composer shows its own copy of that one, Composer::captures; the game rewrites it
+    // every frame, in a bank swapped each time): not flattened, nor copied. Once wanted again, flattened whole (its
+    // tracking reset: its banks' dirty marks may have been cleared by others meanwhile), its version a new one.
+    static bool b_was_unseen = false;
+    const bool b_unseen = !always && (!g_engine_b || (g_capture.shown && g_capture.in_a_row >= 3));
+    if (!b_unseen && b_was_unseen) {
+        gpu.VRAMDirty_BBG.Reset(), gpu.VRAMDirty_BOBJ.Reset();
+        gpu.VRAMDirty_BBGExtPal.Reset(), gpu.VRAMDirty_BOBJExtPal.Reset();
+    }
+    b_was_unseen = b_unseen;
+    bool changed[kRegions] = {};
     auto abg = gpu.VRAMDirty_ABG.DeriveState(gpu.VRAMMap_ABG, gpu);
     changed[kBgA] = gpu.MakeVRAMFlat_ABGCoherent(abg);
-    auto bbg = gpu.VRAMDirty_BBG.DeriveState(gpu.VRAMMap_BBG, gpu);
-    changed[kBgB] = gpu.MakeVRAMFlat_BBGCoherent(bbg);
     auto aobj = gpu.VRAMDirty_AOBJ.DeriveState(gpu.VRAMMap_AOBJ, gpu);
     changed[kObjA] = gpu.MakeVRAMFlat_AOBJCoherent(aobj);
-    auto bobj = gpu.VRAMDirty_BOBJ.DeriveState(gpu.VRAMMap_BOBJ, gpu);
-    changed[kObjB] = gpu.MakeVRAMFlat_BOBJCoherent(bobj);
     auto abgx = gpu.VRAMDirty_ABGExtPal.DeriveState(gpu.VRAMMap_ABGExtPal, gpu);
     changed[kBgExtA] = gpu.MakeVRAMFlat_ABGExtPalCoherent(abgx);
-    auto bbgx = gpu.VRAMDirty_BBGExtPal.DeriveState(gpu.VRAMMap_BBGExtPal, gpu);
-    changed[kBgExtB] = gpu.MakeVRAMFlat_BBGExtPalCoherent(bbgx);
     auto aobjx = gpu.VRAMDirty_AOBJExtPal.DeriveState(&gpu.VRAMMap_AOBJExtPal, gpu);
     changed[kObjExtA] = gpu.MakeVRAMFlat_AOBJExtPalCoherent(aobjx);
-    auto bobjx = gpu.VRAMDirty_BOBJExtPal.DeriveState(&gpu.VRAMMap_BOBJExtPal, gpu);
-    changed[kObjExtB] = gpu.MakeVRAMFlat_BOBJExtPalCoherent(bobjx);
+    if (!b_unseen) {
+        auto bbg = gpu.VRAMDirty_BBG.DeriveState(gpu.VRAMMap_BBG, gpu);
+        changed[kBgB] = gpu.MakeVRAMFlat_BBGCoherent(bbg);
+        auto bobj = gpu.VRAMDirty_BOBJ.DeriveState(gpu.VRAMMap_BOBJ, gpu);
+        changed[kObjB] = gpu.MakeVRAMFlat_BOBJCoherent(bobj);
+        auto bbgx = gpu.VRAMDirty_BBGExtPal.DeriveState(gpu.VRAMMap_BBGExtPal, gpu);
+        changed[kBgExtB] = gpu.MakeVRAMFlat_BBGExtPalCoherent(bbgx);
+        auto bobjx = gpu.VRAMDirty_BOBJExtPal.DeriveState(&gpu.VRAMMap_BOBJExtPal, gpu);
+        changed[kObjExtB] = gpu.MakeVRAMFlat_BOBJExtPalCoherent(bobjx);
+    }
     std::memcpy(d.palette, gpu.Palette, sizeof d.palette);
     std::memcpy(d.oam, gpu.OAM, sizeof d.oam);
 
@@ -132,9 +147,8 @@ void take(melonDS::GPU& gpu, FrameData& d) {
         {d.obj_ext_a, gpu.VRAMFlat_AOBJExtPal, sizeof d.obj_ext_a},
         {d.obj_ext_b, gpu.VRAMFlat_BOBJExtPal, sizeof d.obj_ext_b},
     };
-    // (only ours reads the dirty state in Mode::Gpu; with melonDS's software 2D drawing too, it takes it first)
-    // (then a region counts as changed when its contents are not those last seen: FrameData::version's promise)
-    const bool always = g_mode != Mode::Gpu;
+    // (with melonDS's software 2D drawing too, a region counts as changed when its contents are not those last seen:
+    // FrameData::version's promise)
     static std::vector<uint8_t> seen[kRegions];
     Held& h = held(d);
     for (int r = 0; r < kRegions; r++) {
@@ -146,11 +160,8 @@ void take(melonDS::GPU& gpu, FrameData& d) {
         if (changed[r]) g_region_version[r]++;
         d.version[r] = g_region_version[r];
         if (h.version[r] == g_region_version[r]) continue;
-        // (engine B's, while nothing composes it: copied when it is wanted again, its version still not this frame's)
-        // (or while it shows nothing but the picture captured the frame before, for a few frames now: the composer shows its own
-        // copy of that one, Composer::captures, and the game rewrites it in B's VRAM every frame)
-        const bool b_unseen = !g_engine_b || (g_capture.shown && g_capture.in_a_row >= 3);
-        if (b_unseen && (r == kBgB || r == kObjB || r == kBgExtB || r == kObjExtB)) continue;
+        // (engine B's while unseen: copied when it is wanted again, its version still not this frame's)
+        if (!always && !g_engine_b && (r == kBgB || r == kObjB || r == kBgExtB || r == kObjExtB)) continue;
         std::memcpy(copies[r].dst, copies[r].src, copies[r].size);
         h.version[r] = g_region_version[r];
         g_stats.region_copies++;
