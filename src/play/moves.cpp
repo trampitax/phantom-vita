@@ -200,8 +200,24 @@ bool Moves::step(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, in
         } else {
             drawing_ = thrown_ = false;
         }
+        // Around Link (the bow, the bombs): the left stick, or the D-pad, turns the aim as well, and it stays where it was
+        // turned to; cross or circle shoots there (a short press of the pen, let go). Link stands meanwhile.
+        const bool radial = ctx.profile == ntr::AimProfile::Radial;
+        if (radial) {
+            float sx = p.lx, sy = p.ly;
+            if (held & kDpad) {
+                sx = float(!!(held & ntr::KeyRight)) - float(!!(held & ntr::KeyLeft));
+                sy = float(!!(held & ntr::KeyDown)) - float(!!(held & ntr::KeyUp));
+            }
+            if (std::hypot(sx, sy) > 0.3f) turn_x_ = sx, turn_y_ = sy, turned_ = true;
+            if (std::hypot(p.rx, p.ry) <= 0.3f && turned_) raw.rx = turn_x_, raw.ry = turn_y_;
+            raw.lx = raw.ly = 0;
+            if (pressed & (ntr::KeyA | ntr::KeyB)) shot_ = kShot;
+            p.lx = p.ly = 0, held &= ~kDpad;
+        }
         raw.lt = (held & ntr::KeyY) ? 1.0f : 0.0f;
-        raw.a_held = held & ntr::KeyA, raw.b_pressed = pressed & ntr::KeyB;
+        raw.a_held = (held & ntr::KeyA) || shot_ > 0, raw.b_pressed = !radial && (pressed & ntr::KeyB);
+        if (shot_ > 0) shot_--;
         ntr::AimTuning tune;
         tune.trace_speed = tune.reticle_speed = aim_speed_;
         const ntr::AimOut out = aim_.step(ctx, raw, tune);
@@ -215,7 +231,7 @@ bool Moves::step(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, in
         return out.touch.on;
     }
     if (aim_.profile() != ntr::AimProfile::None) aim_.reset();
-    hud_ = {}, drawing_ = thrown_ = false;
+    hud_ = {}, drawing_ = thrown_ = false, turned_ = false, shot_ = 0;
 
     // The sword.
     if (g_stroke > 0) g_stroke--;
