@@ -1,5 +1,6 @@
 // Our melonDS renderer: records each scanline's 2D state (see renderer.hpp).
 #include "renderer.hpp"
+#include "../play/profile.hpp"
 
 #include <cstring>
 #include <chrono>
@@ -289,6 +290,7 @@ public:
     void SetRenderSettings(melonDS::RendererSettings& s) override { soft_->SetRenderSettings(s); }
 
     void DrawScanline(melonDS::u32 line) override {
+        const profile::Phase phase("the 2D's lines recorded (each line's registers)");
         // (as the software renderer: the line drawn is VCOUNT's, which a game may have written)
         const melonDS::u32 v = GPU.VCount;
         if (v < 192) {
@@ -354,6 +356,7 @@ public:
     // The start of VBlank (VCOUNT 192): the frame's lines are drawn; Mode::Frames and Mode::Gpu take what they were
     // drawn with.
     void VBlank() override {
+        const profile::Phase phase("a frame's data taken at VBlank (the VRAM, the 3D list) for the display");
         g_capture.look(GPU);
         g_data_ready = false;
         const bool whole = g_frames[g_back].recorded >= 192;

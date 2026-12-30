@@ -1,4 +1,5 @@
 #include "arm7.hpp"
+#include "../play/profile.hpp"
 
 #include "core.hpp"
 
@@ -149,6 +150,7 @@ void execute(ARMv4& cpu) {
     }
     if (nds.ARM7Timestamp >= nds.ARM7Target) return;
     Machine m(cpu);
+    const profile::Phase phase("the ARM7 (sound, touch, the system's other half)");
     run(m);
     if (cpu.Halted == 2) cpu.Halted = 0;
 }

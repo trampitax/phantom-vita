@@ -1,4 +1,5 @@
 #include "gx.hpp"
+#include "../play/profile.hpp"
 
 #include "melon_open.hpp"
 #include "ring.hpp"
@@ -1480,6 +1481,7 @@ void start_thread() {
 void meet(GPU3D& g) {
     if (!shade.valid) return;
     if (g_threaded) {
+        const profile::Phase phase("waiting for the geometry thread");
         const auto t0 = std::chrono::steady_clock::now();
         if (g_ring->wait()) counts.waits++;
         counts.waits_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
@@ -1852,6 +1854,7 @@ static void packed_dma(melonDS::DMA& d) {
 }
 
 bool run_dma(melonDS::DMA& d) {
+    const profile::Phase phase("DMA into the geometry FIFO (the display lists' words to the 3D)");
     melonDS::NDS& n = d.NDS;
     if (!d.Running || d.CPU != 0 || !(d.Cnt & (1 << 26)) || d.IterCount < 3 || d.DstAddrInc != 0 || d.SrcAddrInc <= 0 ||
         (d.CurDstAddr & ~0x3Fu) != 0x04000400 || d.CurSrcAddr >> 24 != 2 || (d.CurSrcAddr + 4 * d.IterCount) >> 24 != 2)

@@ -46,7 +46,7 @@ std::atomic<int> g_gate{0}, g_idle{0};
 std::atomic<bool> g_running{false};
 
 struct Table {
-    std::unordered_map<const char*, uint32_t> self, with;
+    std::unordered_map<const char*, uint32_t> self, with, phases;
     uint64_t samples = 0, idle = 0, outside = 0, deep = 0;
 };
 Table g_tables[2];  // [gate]
@@ -57,11 +57,13 @@ void* sampler(void*) {
     while (g_running.load(std::memory_order_relaxed)) {
         usleep(1000);
         PhProfStack* s = ph_prof_now;
+        const char* phase = profile::g_phase;
         const int gate = g_gate.load(std::memory_order_relaxed) ? 1 : 0;
         pthread_mutex_lock(&g_mutex);
         Table& t = g_tables[gate];
         t.samples++;
         int d = s->depth;
+        if (!g_idle.load(std::memory_order_relaxed)) t.phases[phase ? phase : "the game's code, or the runtime's not marked"]++;
         if (g_idle.load(std::memory_order_relaxed)) {
             t.idle++;
         } else if (d <= 0) {
@@ -112,6 +114,7 @@ extern "C" void __wrap__ZN3ntr12fiber_switchEPNS_5FiberES1_(void* from, void* to
 
 namespace profile {
 
+const char* volatile g_phase = nullptr;
 bool on() { return true; }
 void start() {
     if (g_running.exchange(true)) return;
@@ -140,6 +143,7 @@ std::string report() {
                       kNames[g], (unsigned long long)t.samples, (unsigned long long)t.idle, (unsigned long long)t.outside,
                       (unsigned long long)t.deep, PH_PROF_DEPTH);
         out += line;
+        top(out, t.phases, busy, 12, "what the emulation thread was doing (the emulator's parts, inside whatever game function called them)");
         top(out, t.self, busy, 40, "its own time (the function on top; fn_main_0200f258 is OS_Halt, the game waiting for the next refresh, with what the runtime does meanwhile)");
         top(out, t.with, busy, 30, "with what it calls");
     }

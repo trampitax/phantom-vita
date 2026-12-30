@@ -1,4 +1,5 @@
 #include "spu.hpp"
+#include "../play/profile.hpp"
 
 #include "melon_open.hpp"
 #include "signal.hpp"
@@ -590,6 +591,7 @@ void mix(void* that, u32 cycles) {
         g_owed += batch;
         counts.owed++;
     } else {
+        const profile::Phase phase("sound: waiting for its thread, or mixing here");
         settle();
         const int all = std::exchange(g_owed, 0) + batch;
         if (!g_threaded || !give(s, all, cycles)) mix_all(s, all, cycles);
