@@ -1,4 +1,5 @@
 #include "play_host.hpp"
+#include "profile.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -89,6 +90,7 @@ bool PlayHost::on_frame(const ntr::Frame& f) {
     const double now = now_ms();
     if (frames_ == 0) {
         start_ = last_ = second_start_ = now;
+        profile::start();  // (PH_PROFILE builds only)
         ph::padhooks::set_active(true);
         ui::status("");  // (the start's last words)
         ui::play_look(shown_, menu_.view());
@@ -129,7 +131,9 @@ bool PlayHost::on_frame(const ntr::Frame& f) {
     if (o_.pace) {
         const double w = pacer_.next(now_ms());
         waited_ += w;
+        profile::set_idle(true);
         wait_ms(w);
+        profile::set_idle(false);
     }
     return true;
 }
@@ -171,6 +175,7 @@ void PlayHost::input() {
         }
     } seam;
     gx::set_seam(one_camera(shown_) ? seam.k : -1, seam.s, seam.cy);
+    profile::set_gate(one_camera(shown_));
     // (a scene across both screens draws the 3D at every refresh, not at one in three: it stays at the DS's size, as
     // one picture too)
     const bool fine = menu_.now().fine && kLayout[shown_].large;

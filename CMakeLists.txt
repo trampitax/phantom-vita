@@ -135,6 +135,14 @@ set_source_files_properties(src/play/moves.cpp PROPERTIES COMPILE_OPTIONS -Wno-m
 target_link_libraries(ph_bench PRIVATE ph_engine ph_game ntr_runtime melonds_core ntr_runtime melonds_core ntr_common)
 # Our melonDS renderer (src/gpu2d) takes the runtime's GPU::SetRenderer call.
 target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS3GPU11SetRendererEOSt10unique_ptrINS_8RendererESt14default_deleteIS2_EE")
+# The profiler (src/play/profile.cpp): where the emulation's time goes in the game, by function, for the log. Its marks
+# in every game function cost a little: off but for that.
+option(PH_PROFILE "Sample where the recompiled game spends its time (a build for measuring)" OFF)
+if(PH_PROFILE)
+  target_compile_definitions(ph_game PRIVATE PH_PROFILE=1)
+  target_compile_definitions(ph_engine PUBLIC PH_PROFILE=1)
+  target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN3ntr12fiber_switchEPNS_5FiberES1_")
+endif()
 # The DS's memories at aligned addresses (src/arm9/memory.cpp).
 target_link_options(ph_bench PRIVATE "-Wl,--wrap=_ZN7melonDS3NDSC1EONS_7NDSArgsEiPv"
   "-Wl,--wrap=_ZN7melonDS3NDSC2EONS_7NDSArgsEiPv")
@@ -179,7 +187,7 @@ endforeach()
 if(VITA)
   include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
   target_sources(ph_engine PRIVATE src/vita/ui_vita.cpp src/vita/present_gl.cpp src/vita/shader_cache.cpp src/vita/sound_vita.cpp src/vita/pad_vita.cpp src/vita/melon_sync_vita.cpp
-    src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp src/gpu3d/seam.cpp)
+    src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp src/gpu3d/seam.cpp src/play/profile.cpp)
   target_include_directories(ph_engine PUBLIC src/vita src/gpu3d)
   # melonDS's semaphores and mutexes on the kernel's objects (src/vita/melon_sync_vita.cpp), in place of upstream's.
   foreach(sym
@@ -256,7 +264,7 @@ if(NOT VITA)
   # The desktop harness of GPU step 2 (docs/PLAN.md): with gpu2d=2 the bench composes each frame's 2D on the GPU
   # (GLES 3.0 with no window, through EGL) and compares it with melonDS's picture.
   target_sources(ph_engine PRIVATE src/gpu2d/compose.cpp src/gpu2d/fast.cpp src/gpu2d/layers.cpp src/desktop/gl_headless.cpp src/desktop/gpu2d_check.cpp src/desktop/shots.cpp src/desktop/arm7_trace.cpp src/desktop/gx_trace.cpp src/desktop/spu_trace.cpp
-    src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp src/gpu3d/seam.cpp)
+    src/gpu3d/render3d.cpp src/gpu3d/texture3d.cpp src/gpu3d/seam.cpp src/play/profile.cpp)
   target_include_directories(ph_engine PUBLIC src/desktop)
   target_compile_definitions(ph_engine PUBLIC PH_GPU2D_HARNESS=1)
   target_link_libraries(ph_bench PRIVATE EGL GLESv2)

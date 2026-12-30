@@ -87,6 +87,7 @@
 #include "gpu2d_check.hpp"
 #include "shots.hpp"
 #endif
+#include "../play/profile.hpp"
 #ifndef __vita__
 #include "arm7_trace.hpp"
 #include "gx_trace.hpp"
@@ -819,6 +820,7 @@ void* bench_thread(void* p) {
                       c.waits_us / 1000.0, (unsigned long long)c.unforeseen, (unsigned long long)c.put_by, (unsigned long long)c.told);
         report += line;
     }
+    report += profile::report();
     report = head + a.describe() + sys_start + report + ui::report() +
 #ifdef __vita__
              sound::report() +

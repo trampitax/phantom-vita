@@ -15,11 +15,36 @@ typedef uint16_t __attribute__((may_alias)) FastHalf;
 /* out of the way of the code that runs */
 #define COLD static __attribute__((noinline, cold, unused))
 
+/* The profiler (PH_PROFILE, src/play/profile.cpp): each function's name on its fiber's stack while it runs, for a
+ * thread to sample. Taken off as the function leaves, by whichever return. */
+#ifdef PH_PROFILE
+enum { PH_PROF_DEPTH = 128 };
+typedef struct PhProfStack {
+    const char* at[PH_PROF_DEPTH];
+    volatile int depth;
+} PhProfStack;
+extern PhProfStack* volatile ph_prof_now;
+static inline int ph_prof_enter(const char* name) {
+    PhProfStack* s = ph_prof_now;
+    const int d = s->depth;
+    if (d >= 0 && d < PH_PROF_DEPTH) s->at[d] = name;
+    s->depth = d + 1;
+    return 0;
+}
+static inline void ph_prof_leave(int* unused) {
+    (void)unused;
+    ph_prof_now->depth--;
+}
+#define PH_PROF_ENTER() ; int ph_prof_mark __attribute__((cleanup(ph_prof_leave), unused)) = ph_prof_enter(__func__)
+#else
+#define PH_PROF_ENTER()
+#endif
+
 #define FAST_ENTER()                                \
     const uint32_t entry_lr = R(14);                \
     uint8_t* const* const pages = c->read_pages;    \
     uint32_t cy = 0;                                \
-    (void)entry_lr, (void)pages
+    (void)entry_lr, (void)pages PH_PROF_ENTER()
 #define SYNC() (c->cycles += cy, cy = 0)
 /* The poll changes none of the guest's registers: an IRQ gives them back as they were. */
 #define FAST_POLL(save)                                                \
