@@ -69,7 +69,9 @@ Draw the route and write notes by touch. Fishing is by touch too.
 
 | Vita | What it does |
 |---|---|
-| Left stick, D-pad | Pulls the lever left or right, as far as the stick is pushed. Let go, it goes back to the middle |
+| Left stick, D-pad: left, right | Pulls the lever left or right, as far as the stick is pushed |
+| Left stick, D-pad: down, up | The red knob: down, the arm goes down faster; up, slower |
+| (let go) | The lever goes back to the middle |
 | Cross | The red arrow: back to the ship |
 
 The salvage arm keeps the layout you chose: with the game over the whole display, the touch screen fills it and the top one
