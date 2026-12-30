@@ -44,8 +44,9 @@ constexpr uint32_t kDpad = ntr::KeyUp | ntr::KeyDown | ntr::KeyLeft | ntr::KeyRi
 constexpr uint32_t kOurs = kDpad | ntr::KeyA | ntr::KeyB | ntr::KeyX | ntr::KeyY | ntr::KeyL | ntr::KeyR;
 constexpr int kTouch = 6, kApart = 6;  // refreshes (the game reads the screen once in three)
 constexpr int kShown = 180;
-// The salvage arm's lever: its middle (where the game puts it), how far it goes to the sides, and up and down.
-constexpr float kLeverX = 128, kLeverY = 172, kLeverAcross = 50, kLeverUpDown = 40;
+// The salvage arm's lever: its knob's middle (where the game puts it), how far it goes to the sides, and how far up or down
+// the knob is taken (it has three places, 10 pixels apart: up, the arm slower; the middle; down, faster).
+constexpr float kLeverX = 128, kLeverY = 173, kLeverAcross = 50, kLeverUpDown = 12;
 
 // The game's buttons on the bottom screen.
 struct Buttons {
@@ -67,20 +68,25 @@ struct Buttons {
     }
 };
 
-// The salvage arm's lever, at the bottom of the touch screen: its top left corner, or none.
+// The salvage arm's lever, at the bottom of the touch screen: its frame's top left corner, and its red knob's middle (up
+// and down in the frame), or none.
 struct At {
-    int x, y;
+    int x, y, knob_x = -1, knob_y = -1;
 };
 std::optional<At> lever(const uint8_t* oam) {
+    std::optional<At> at;
+    int knob_x = -1, knob_y = -1;
     for (int i = 0; i < 128; i++) {
         const uint8_t* a = oam + i * 8;
         const int attr0 = a[0] | a[1] << 8, attr1 = a[2] | a[3] << 8;
         if ((attr0 >> 8) & 3) continue;
-        const int size = (attr0 >> 14) << 2 | attr1 >> 14;
+        const int size = (attr0 >> 14) << 2 | attr1 >> 14, tile = (a[4] | a[5] << 8) & 0x3FF;
         const int x = (attr1 & 0x1FF) - ((attr1 & 0x100) ? 512 : 0), y = attr0 & 0xFF;
-        if (size == 2 && y > 100 && y < 192 && ((a[4] | a[5] << 8) & 0x3FF) == 276) return At{x, y};
+        if (size == 2 && y > 100 && y < 192 && tile == 276) at = At{x, y};
+        if (size == 1 && y > 100 && y < 192 && tile == 292) knob_x = x + 8, knob_y = y + 8;
     }
-    return std::nullopt;
+    if (at) at->knob_x = knob_x, at->knob_y = knob_y;
+    return at;
 }
 
 float curve(float v) { return v * std::fabs(v); }
@@ -165,12 +171,13 @@ bool Sea::step(int course, const uint8_t* sprites, bool message, Pad& p, uint32_
 // The salvage arm: the left stick, or the D-pad, holds the lever and pulls it to the side, the farther the more, and its red
 // knob down (the arm goes down faster) or up (slower); B is the red arrow (back to the ship): cross.
 bool Sea::crane(const uint8_t* sprites, bool message, Pad& p, uint32_t& held, uint32_t& pressed, int& x, int& y) {
+    (void)message;  // (the game's words over the top screen, the arm's hit: it plays on)
     // (the game's sprites are all hidden at one refresh in two while it plays: the lever is where it was last seen, for a few)
     const std::optional<At> seen = sprites ? lever(sprites) : std::nullopt;
-    if (seen) lever_at_x_ = seen->x, lever_at_y_ = seen->y, lever_lost_ = 0;
+    if (seen) lever_seen_ = {seen->x, seen->y, seen->knob_x, seen->knob_y}, lever_lost_ = 0;
     else if (lever_lost_ < 100) lever_lost_++;
-    if (lever_lost_ >= 6 || message || p.touching) {
-        lever_ = false, lever_rest_ = 0, touches_.cancel();
+    if (lever_lost_ >= 6 || p.touching) {
+        lever_ = false, lever_rest_ = lever_slip_ = lever_up_ = 0, touches_.cancel();
         return false;
     }
     // (out of its dead zone, as far as it is pushed)
@@ -182,13 +189,28 @@ bool Sea::crane(const uint8_t* sprites, bool message, Pad& p, uint32_t& held, ui
     held &= ~kOurs, pressed &= ~kOurs;
     p.lx = p.ly = 0;
     if (touches_.busy()) return lever_ = false, touches_.step(x, y);
+    // (lifted, for the game to see it, before taking the lever again)
+    if (lever_up_ > 0) return lever_up_--, false;
     // The stick's place is the lever's: let go, the lever is taken back to the middle and let go.
     const bool rest = lx == 0 && ly == 0;
     if (rest && !lever_) return false;
-    const float to_x = kLeverX + lx * kLeverAcross, to_y = kLeverY + ly * kLeverUpDown;
-    if (!lever_) lever_ = true, lever_rest_ = 0, lever_x_ = float(lever_at_x_ + 16), lever_y_ = float(lever_at_y_ + 16);  // (taken where it is)
-    lever_x_ += std::clamp(to_x - lever_x_, -8.0f, 8.0f);
-    lever_y_ += std::clamp(to_y - lever_y_, -4.0f, 4.0f);
+    const float to_x = kLeverX + lx * kLeverAcross, to_y = kLeverY + (ly > 0.5f ? kLeverUpDown : ly < -0.5f ? -kLeverUpDown : 0);
+    if (!lever_) {  // (taken where it is, and held still there a moment: the game sees the screen once in three refreshes)
+        lever_ = true, lever_rest_ = lever_slip_ = 0, lever_hold_ = 4;
+        lever_x_ = float(lever_seen_.x + 16);
+        lever_y_ = float(lever_seen_.knob_y >= 0 ? lever_seen_.knob_y : lever_seen_.y + 16);
+    } else if (lever_hold_ > 0) {
+        lever_hold_--;
+    } else {
+        lever_x_ += std::clamp(to_x - lever_x_, -8.0f, 8.0f);
+        lever_y_ += std::clamp(to_y - lever_y_, -3.0f, 3.0f);
+    }
+    // The game lets go of it at times (a touch it did not see begin on it, the arm hit): when it has not followed the touch
+    // for a while, the touch is lifted and the lever taken again.
+    const int kx = lever_seen_.knob_x >= 0 ? lever_seen_.knob_x : lever_seen_.x + 16;
+    const bool off = std::fabs(kx - lever_x_) > 20 || (lever_seen_.knob_y >= 0 && std::fabs(lever_seen_.knob_y - lever_y_) > 12);
+    lever_slip_ = off ? lever_slip_ + 1 : 0;
+    if (lever_slip_ > 15) return lever_ = false, lever_up_ = 4, false;
     if (rest && std::fabs(lever_x_ - kLeverX) < 0.5f && std::fabs(lever_y_ - kLeverY) < 0.5f && ++lever_rest_ > 3) return lever_ = false;
     if (!rest) lever_rest_ = 0;
     x = int(std::lround(lever_x_)), y = int(std::lround(lever_y_));

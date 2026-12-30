@@ -70,7 +70,7 @@ Draw the route and write notes by touch. Fishing is by touch too.
 | Vita | What it does |
 |---|---|
 | Left stick, D-pad: left, right | Pulls the lever left or right, as far as the stick is pushed |
-| Left stick, D-pad: down, up | The red knob: down, the arm goes down faster; up, slower |
+| Left stick, D-pad: down, up | The red knob (pushed more than halfway): down, the arm goes down faster; up, slower |
 | (let go) | The lever goes back to the middle |
 | Cross | The red arrow: back to the ship |
 
