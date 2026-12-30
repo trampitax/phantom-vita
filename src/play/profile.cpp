@@ -47,6 +47,7 @@ std::atomic<bool> g_running{false};
 
 struct Table {
     std::unordered_map<const char*, uint32_t> self, with, phases;
+    std::unordered_map<const char*, std::unordered_map<const char*, uint32_t>> split;  // [the function on top][phase]
     uint64_t samples = 0, idle = 0, outside = 0, deep = 0;
 };
 Table g_tables[2];  // [gate]
@@ -71,6 +72,7 @@ void* sampler(void*) {
         } else {
             if (d > PH_PROF_DEPTH) d = PH_PROF_DEPTH, t.deep++;
             t.self[s->at[d - 1]]++;
+            t.split[s->at[d - 1]][phase ? phase : "its own code, or the runtime's not marked"]++;
             seen.clear();
             for (int i = 0; i < d; i++) {
                 const char* f = s->at[i];
@@ -146,6 +148,17 @@ std::string report() {
         top(out, t.phases, busy, 12, "what the emulation thread was doing (the emulator's parts, inside whatever game function called them)");
         top(out, t.self, busy, 40, "its own time (the function on top; fn_main_0200f258 is OS_Halt, the game waiting for the next refresh, with what the runtime does meanwhile)");
         top(out, t.with, busy, 30, "with what it calls");
+        // (the functions with the most time of their own: what of it is the emulator's parts)
+        std::unordered_map<std::string, std::unordered_map<const char*, uint32_t>> by_name;
+        std::unordered_map<std::string, uint32_t> own;
+        for (const auto& [f, m] : t.split)
+            for (const auto& [ph, n] : m) by_name[f][ph] += n, own[f] += n;
+        std::vector<std::pair<std::string, uint32_t>> most(own.begin(), own.end());
+        std::sort(most.begin(), most.end(), [](auto& a, auto& b) { return a.second > b.second; });
+        for (int i = 0; i < 4 && i < int(most.size()); i++) {
+            const std::string title = "of " + most[i].first + "'s own time";
+            top(out, by_name[most[i].first], most[i].second, 8, title.c_str());
+        }
     }
     pthread_mutex_unlock(&g_mutex);
     return out;
