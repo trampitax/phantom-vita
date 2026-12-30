@@ -147,7 +147,10 @@ void take(melonDS::GPU& gpu, FrameData& d) {
         d.version[r] = g_region_version[r];
         if (h.version[r] == g_region_version[r]) continue;
         // (engine B's, while nothing composes it: copied when it is wanted again, its version still not this frame's)
-        if (!g_engine_b && (r == kBgB || r == kObjB || r == kBgExtB || r == kObjExtB)) continue;
+        // (or while it shows nothing but the picture captured the frame before, for a few frames now: the composer shows its own
+        // copy of that one, Composer::captures, and the game rewrites it in B's VRAM every frame)
+        const bool b_unseen = !g_engine_b || (g_capture.shown && g_capture.in_a_row >= 3);
+        if (b_unseen && (r == kBgB || r == kObjB || r == kBgExtB || r == kObjExtB)) continue;
         std::memcpy(copies[r].dst, copies[r].src, copies[r].size);
         h.version[r] = g_region_version[r];
         g_stats.region_copies++;
