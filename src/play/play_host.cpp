@@ -33,6 +33,9 @@ namespace play {
 namespace {
 // The courses the one camera is used in (ph::warp::current_course()): Cyclok's (the Temple of Wind's boss).
 constexpr int kOneCameraCourses[] = {42};
+// The courses whose scene across both screens is shown as the player's layout is anyway: the salvage arm's, played on the
+// touch screen alone (the top one, the ship over the chain, is fine small).
+constexpr int kAsChosenCourses[] = {3};
 }  // namespace
 
 namespace {
@@ -164,7 +167,8 @@ void PlayHost::input() {
     // a boss above the floor. Elsewhere, a shop for one, the top screen has its own words, which one picture would lose.)
     const bool one_here = std::find(std::begin(kOneCameraCourses), std::end(kOneCameraCourses), course_) != std::end(kOneCameraCourses);
     const int across = menu_.now().one_camera && one_here ? (can_wide ? kOneCameraWide : kOneCamera) : kTwoScreens;
-    const int at = kLayout[chosen].over && gpu2d::two_screens() ? across : chosen;
+    const bool as_chosen = std::find(std::begin(kAsChosenCourses), std::end(kAsChosenCourses), course_) != std::end(kAsChosenCourses);
+    const int at = kLayout[chosen].over && gpu2d::two_screens() && !as_chosen ? across : chosen;
     if (at != shown_) {
         shown_ = at, look = true;
         char buf[60];

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 #include "ntr/recomp.h"
 #include "ntr/runtime.hpp"
@@ -38,7 +39,7 @@ namespace play {
 
 namespace {
 
-constexpr int kAtSea = 0, kCannonGame = 1;  // courses
+constexpr int kAtSea = 0, kCannonGame = 1, kSalvage = 3;  // courses
 constexpr uint32_t kDpad = ntr::KeyUp | ntr::KeyDown | ntr::KeyLeft | ntr::KeyRight;
 constexpr uint32_t kOurs = kDpad | ntr::KeyA | ntr::KeyB | ntr::KeyX | ntr::KeyY | ntr::KeyL | ntr::KeyR;
 constexpr int kTouch = 6, kApart = 6;  // refreshes (the game reads the screen once in three)
@@ -64,6 +65,19 @@ struct Buttons {
     }
 };
 
+// The salvage arm's lever, at the bottom of the touch screen: its left edge, or none.
+std::optional<int> lever(const uint8_t* oam) {
+    for (int i = 0; i < 128; i++) {
+        const uint8_t* a = oam + i * 8;
+        const int attr0 = a[0] | a[1] << 8, attr1 = a[2] | a[3] << 8;
+        if ((attr0 >> 8) & 3) continue;
+        const int size = (attr0 >> 14) << 2 | attr1 >> 14;
+        const int x = (attr1 & 0x1FF) - ((attr1 & 0x100) ? 512 : 0), y = attr0 & 0xFF;
+        if (size == 2 && y == 156 && ((a[4] | a[5] << 8) & 0x3FF) == 276) return x;
+    }
+    return std::nullopt;
+}
+
 float curve(float v) { return v * std::fabs(v); }
 // A stick out of its dead zone, its middle finer than its edge.
 void stick(float& x, float& y) {
@@ -78,6 +92,7 @@ bool Sea::step(int course, const uint8_t* sprites, bool message, Pad& p, uint32_
     g_camera = {};
     hud_ = {};
     here_ = course == kAtSea || course == kCannonGame;
+    if (course == kSalvage && crane(sprites, message, p, held, pressed, x, y)) return true;
     if (!here_) {
         touches_.cancel(), aim_left_ = 0, aim_x_ = 128, aim_y_ = 80;
         select_ = false, select_left_ = 0;
@@ -140,6 +155,36 @@ bool Sea::step(int course, const uint8_t* sprites, bool message, Pad& p, uint32_
         return false;
     }
     return touches_.step(x, y);
+}
+
+// The salvage arm: the left stick, or the D-pad, holds the lever and pulls it to the side, the farther the more; B is the
+// red arrow (back to the ship): cross.
+bool Sea::crane(const uint8_t* sprites, bool message, Pad& p, uint32_t& held, uint32_t& pressed, int& x, int& y) {
+    // (the game's sprites are all hidden at one refresh in two while it plays: the lever is where it was last seen, for a few)
+    const std::optional<int> seen = sprites ? lever(sprites) : std::nullopt;
+    if (seen) lever_at_ = *seen, lever_lost_ = 0;
+    else if (lever_lost_ < 100) lever_lost_++;
+    const std::optional<int> at = lever_lost_ < 6 ? std::optional<int>(lever_at_) : std::nullopt;
+    if (!at || message || p.touching) {
+        lever_ = false, lever_rest_ = 0, touches_.cancel();
+        return false;
+    }
+    // (out of its dead zone, as far as it is pushed)
+    float lx = std::copysign(std::clamp((std::fabs(p.lx) - 0.2f) / 0.7f, 0.0f, 1.0f), p.lx);
+    if (held & (ntr::KeyLeft | ntr::KeyRight)) lx = float(!!(held & ntr::KeyRight)) - float(!!(held & ntr::KeyLeft));
+    if (pressed & ntr::KeyB) touches_.cancel(), touches_.wait(3), touches_.press(16, 176, kTouch), touches_.wait(kApart);
+    held &= ~kOurs, pressed &= ~kOurs;
+    p.lx = p.ly = 0;
+    if (touches_.busy()) return lever_ = false, touches_.step(x, y);
+    // The stick's place is the lever's (its middle 128, its ends 78 and 178): let go, it is taken back to the middle and let go.
+    if (lx == 0 && !lever_) return false;
+    const float to = 128 + std::clamp(lx, -1.0f, 1.0f) * 50;
+    if (!lever_) lever_ = true, lever_rest_ = 0, lever_x_ = float(*at + 16);  // (taken where it is)
+    else lever_x_ += std::clamp(to - lever_x_, -8.0f, 8.0f);
+    if (lx == 0 && std::fabs(lever_x_ - 128) < 0.5f && ++lever_rest_ > 3) return lever_ = false;
+    if (lx != 0) lever_rest_ = 0;
+    x = int(std::lround(lever_x_)), y = 172;
+    return true;
 }
 
 }  // namespace play

@@ -8,6 +8,8 @@
 //   triangle            the chart; on the chart, triangle or cross goes back, and with a route drawn circle is GO!, cross CANCEL
 //   Select held         with the right stick: what the right stick does elsewhere (play_host.hpp)
 //
+//   salvage arm:  left stick, D-pad   the lever                    cross    the arrow back to the ship
+//
 // A finger comes first.
 #pragma once
 
@@ -28,7 +30,12 @@ public:
     const ntr::AimHud& hud() const { return hud_; }
 
 private:
+    bool crane(const uint8_t* sprites, bool message, Pad& p, uint32_t& held, uint32_t& pressed, int& x, int& y);
     bool here_ = false;
+    bool lever_ = false;  // held
+    float lever_x_ = 128;
+    int lever_rest_ = 0;
+    int lever_at_ = 0, lever_lost_ = 100;  // where it was last seen, refreshes since
     ntr::TouchSeq touches_;
     ntr::AimHud hud_;
     float aim_x_ = 128, aim_y_ = 80;  // the cannon's mark, in the DS's pixels

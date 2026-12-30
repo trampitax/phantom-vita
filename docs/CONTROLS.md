@@ -63,7 +63,17 @@ You can also hold L or R and touch or draw on the screen with a finger.
 | Select held, with the right stick | What the right stick does on land (see below) |
 | Select, let go | The collection screen |
 
-Draw the route and write notes by touch. Fishing and salvage are by touch too.
+Draw the route and write notes by touch. Fishing is by touch too.
+
+### Salvage (the crane)
+
+| Vita | What it does |
+|---|---|
+| Left stick, D-pad | Pulls the lever left or right, as far as the stick is pushed. Let go, it goes back to the middle |
+| Cross | The red arrow: back to the ship |
+
+The salvage arm keeps the layout you chose: with the game over the whole display, the touch screen fills it and the top one
+stays in its corner.
 
 ## Touch screen
 
@@ -72,7 +82,7 @@ the ship's chart are played this way. A finger always comes before the buttons.
 
 With the game over the whole display you see more to the sides than on the DS, and can touch there
 too. The map in the corner lets touches through: they reach the game under it. When a scene plays on both of the DS's
-screens (the title, the shop), the two are shown side by side until it ends.
+screens (the title, the shop), the two are shown side by side until it ends; not in salvage (above).
 
 ## The right stick, with no item held ready
 
