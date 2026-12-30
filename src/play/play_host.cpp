@@ -2,6 +2,7 @@
 #include "profile.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -28,6 +29,11 @@
 #endif
 
 namespace play {
+
+namespace {
+// The courses the one camera is used in (ph::warp::current_course()): Cyclok's (the Temple of Wind's boss).
+constexpr int kOneCameraCourses[] = {42};
+}  // namespace
 
 namespace {
 
@@ -154,7 +160,10 @@ void PlayHost::input() {
     const int chosen = menu_.now().layout;
     // (not the title: its two screens are two pictures, the logo over the sea)
     const bool can_wide = o_.wide && menu_.now().wide;
-    const int across = menu_.now().one_camera && !main_menu_ ? (can_wide ? kOneCameraWide : kOneCamera) : kTwoScreens;
+    // (only where it has been tried and works: a scene whose top screen shows what the touch screen's view goes on to,
+    // a boss above the floor. Elsewhere, a shop for one, the top screen has its own words, which one picture would lose.)
+    const bool one_here = std::find(std::begin(kOneCameraCourses), std::end(kOneCameraCourses), course_) != std::end(kOneCameraCourses);
+    const int across = menu_.now().one_camera && one_here ? (can_wide ? kOneCameraWide : kOneCamera) : kTwoScreens;
     const int at = kLayout[chosen].over && gpu2d::two_screens() ? across : chosen;
     if (at != shown_) {
         shown_ = at, look = true;
@@ -207,7 +216,8 @@ void PlayHost::input() {
     // the top right), where it is; else on the scene, at the touch screen's place in it (its middle quarter, the lower
     // half: the view seen from twice as far, moved up a screen), as it went down.
     if (one && p.touching) {
-        if (on_scene_ < 0) on_scene_ = !(p.ty >= 160 || (p.tx >= 208 && p.ty < 40));
+        // (the pause's buttons, a message's: where they are seen, in the middle too)
+        if (on_scene_ < 0) on_scene_ = !(gpu2d::paused() || message || p.ty >= 160 || (p.tx >= 208 && p.ty < 40));
         if (on_scene_) {
             const float x = hud && !narrowed ? on_display : in_picture;  // (the game's own widened view: its 256 over all of it)
             p.tx = int(std::floor((x - kOneCameraX) * 2)), p.ty = (p.ty - kOneCameraY) * 2;
