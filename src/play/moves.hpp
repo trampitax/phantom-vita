@@ -11,7 +11,8 @@
 //             uses it (held: draws the boomerang's path, let go: thrown); circle the same, cross cancels. The boomerang's
 //             path and the bombchu's: either stick draws it from Link, and let go, it is thrown (cross only before).
 //             The bow and the bombs: the left stick (or the D-pad) turns the aim too, and it stays; cross or circle shoots.
-//             The bow: the stick held the same way for a second draws it, the aim out to the edge (the view moves there)
+//             The bow: drawn as the stick turns it (Link turns with the aim); held the same way a second, the aim goes
+//             out to the edge (the view moves there)
 #pragma once
 
 #include <cstdint>
@@ -62,7 +63,8 @@ private:
     static constexpr int kShot = 8;
     int held_way_ = 0;                         // ... refreshes the stick has been held the same way
     float held_way_x_ = 0, held_way_y_ = 0;
-    bool drawn_ = false;                       // the bow drawn by that, the pen down, until cross or circle
+    bool drawn_ = false;                       // the bow drawn (the stick turned it), the pen down, until cross or circle
+    int lift_ = 0;                             // ... refreshes the pen stays up after the shot
     float reach_ = 0;                          // ... and how much farther out the aim is
     static constexpr int kSteady = 60;
     static constexpr float kReach = 100;

@@ -213,8 +213,9 @@ bool Moves::step(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, in
             if (pushed > 0.3f) turn_x_ = sx, turn_y_ = sy, turned_ = true;
             if (std::hypot(p.rx, p.ry) <= 0.3f && turned_) raw.rx = turn_x_, raw.ry = turn_y_;
             raw.lx = raw.ly = 0;
-            // The bow: the stick held the same way a while draws it, and the aim goes out to the screen's edge, where the
-            // game moves the view that way (a target far off); turned on meanwhile; cross or circle shoots.
+            // The bow: drawn as soon as the stick turns the aim, the pen down there, so that Link turns with it; the stick
+            // held the same way a while takes the aim out to the screen's edge, where the game moves the view that way (a
+            // target far off), and pushed another way brings it back in; let go, it stays. Cross or circle shoots.
             const bool bow = !ctx.throws && !ctx.needs_mic;
             if (pushed > 0.6f) {
                 const float along = (sx * held_way_x_ + sy * held_way_y_) / (pushed * std::max(0.01f, std::hypot(held_way_x_, held_way_y_)));
@@ -223,17 +224,19 @@ bool Moves::step(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, in
             } else {
                 held_way_ = 0;
             }
-            if (bow && held_way_ >= kSteady) drawn_ = true;
+            if (lift_ > 0) lift_--;
+            if (bow && pushed > 0.3f && lift_ == 0) drawn_ = true;
             if (pressed & (ntr::KeyA | ntr::KeyB)) {
-                if (drawn_) drawn_ = false, held_way_ = 0;  // (let go: the shot)
+                if (drawn_) drawn_ = false, held_way_ = 0, lift_ = kShot;  // (let go: the shot, the pen up a moment)
                 else shot_ = kShot;
             }
-            if (drawn_) reach_ = std::min(reach_ + 2.0f, kReach);
-            else if (shot_ == 0 && !(held & ntr::KeyA)) reach_ = 0;
+            if (drawn_ && held_way_ >= kSteady) reach_ = std::min(reach_ + 2.0f, kReach);
+            else if (drawn_ && held_way_ > 0) reach_ = std::max(reach_ - 4.0f, 0.0f);
+            else if (!drawn_ && lift_ == 0 && shot_ == 0 && !(held & ntr::KeyA)) reach_ = 0;
             p.lx = p.ly = 0, held &= ~kDpad;
         }
         raw.lt = (held & ntr::KeyY) ? 1.0f : 0.0f;
-        raw.a_held = (held & ntr::KeyA) || shot_ > 0 || drawn_, raw.b_pressed = !radial && (pressed & ntr::KeyB);
+        raw.a_held = ((held & ntr::KeyA) && lift_ == 0) || shot_ > 0 || drawn_, raw.b_pressed = !radial && (pressed & ntr::KeyB);
         if (shot_ > 0) shot_--;
         ntr::AimTuning tune;
         tune.trace_speed = tune.reticle_speed = aim_speed_;
@@ -250,7 +253,7 @@ bool Moves::step(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, in
         return out.touch.on;
     }
     if (aim_.profile() != ntr::AimProfile::None) aim_.reset();
-    hud_ = {}, drawing_ = thrown_ = false, turned_ = drawn_ = false, shot_ = held_way_ = 0, reach_ = 0;
+    hud_ = {}, drawing_ = thrown_ = false, turned_ = drawn_ = false, shot_ = held_way_ = lift_ = 0, reach_ = 0;
 
     // The sword.
     if (g_stroke > 0) g_stroke--;
