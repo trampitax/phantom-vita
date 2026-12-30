@@ -200,7 +200,9 @@ void PlayHost::input() {
     }
     if (look) ui::play_look(shown_, menu_.view());
     if (o_.wide) {
-        const bool wide = kLayout[shown_].over && shown_ != kOneCamera && menu_.now().wide;  // (kOneCameraWide: yes)
+        // (not in salvage: its 3D is drawn for one screen at one refresh, for the other at the next, and the touch screen's
+        // picture would be wide at one refresh in two)
+        const bool wide = kLayout[shown_].over && shown_ != kOneCamera && menu_.now().wide && !as_chosen;  // (kOneCameraWide: yes)
         ph::set_wide_extra(wide ? gpu2d::kWideExtra : 0);
         gpu2d::wide_layout(wide, message);
     }
