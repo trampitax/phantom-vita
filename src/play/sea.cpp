@@ -122,7 +122,9 @@ bool Sea::step(int course, const uint8_t* sprites, bool message, Pad& p, uint32_
 
     const Buttons on(sprites);
     const bool sailing = on.jump || on.engine || on.route, chart = !sailing && (on.back || on.confirm);
-    const bool aims = !message && (sailing || course == kCannonGame);
+    // (at sea with none of the buttons: a fight there, the cannon turned and fired by touch, the ship sailing itself)
+    const bool fight = course == kAtSea && !sailing && !chart && !on.going;
+    const bool aims = !message && (sailing || fight || course == kCannonGame);
     if (p.touching) touches_.cancel();
     const auto touch = [this](int tx, int ty) { touches_.cancel(), touches_.wait(3), touches_.press(tx, ty, kTouch), touches_.wait(kApart); };
 

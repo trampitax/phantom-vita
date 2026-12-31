@@ -54,7 +54,7 @@ You can also hold L or R and touch or draw on the screen with a finger.
 |---|---|
 | Right stick | Turns the camera. Pushed a little, it turns slowly |
 | Left stick, D-pad | Moves the cannon's mark over the sea |
-| R or L | Fires the cannon at the mark, again and again while held |
+| R or L | Fires the cannon at the mark, again and again while held (in a fight at sea too, where the ship sails itself) |
 | Cross | Jumps |
 | Circle | Stop, or Go |
 | Triangle | Opens the chart |
