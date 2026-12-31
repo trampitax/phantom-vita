@@ -31,8 +31,9 @@
 namespace play {
 
 namespace {
-// The courses the one camera is used in (ph::warp::current_course()): Cyclok's (the Temple of Wind's boss).
-constexpr int kOneCameraCourses[] = {42};
+// The courses the one camera is used in (ph::warp::current_course()): Cyclok's (the Temple of Wind's boss), the Diabolical
+// Cubus Sisters' (the Ghost Ship's).
+constexpr int kOneCameraCourses[] = {42, 48};
 // The courses whose scene across both screens is shown as the player's layout is anyway: the salvage arm's, played on the
 // touch screen alone (the top one, the ship over the chain, is fine small).
 constexpr int kAsChosenCourses[] = {3};
