@@ -152,8 +152,8 @@ target_link_options(ph_bench PRIVATE "-Wl,--wrap=fn_ov000_0209d274")
 target_link_options(ph_bench PRIVATE "-Wl,--wrap=fn_main_02015740" "-Wl,--wrap=fn_ov028_02170140")
 # The echo's parts (src/arm9/echo.cpp).
 target_link_options(ph_bench PRIVATE "-Wl,--wrap=fn_main_0201e6b4" "-Wl,--wrap=fn_main_0201ede8")
-# The sword's button kept until the game looks (src/play/moves.cpp).
-target_link_options(ph_bench PRIVATE "-Wl,--wrap=ph_pad_slash")
+# The sword's button kept until the game looks, the stylus held on while cross is (src/play/moves.cpp).
+target_link_options(ph_bench PRIVATE "-Wl,--wrap=ph_pad_slash" "-Wl,--wrap=ph_pad_move")
 # The geometry engine on a thread of its own (src/gx/gx.cpp): the two meet before melonDS takes its state.
 foreach(sym _ZN7melonDS5GPU3D6VBlankEv _ZN7melonDS5GPU3D5ResetEv _ZN7melonDS5GPU3D11DoSavestateEPNS_9SavestateE)
   target_link_options(ph_bench PRIVATE "-Wl,--wrap=${sym}")

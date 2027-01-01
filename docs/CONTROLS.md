@@ -30,6 +30,13 @@ Walk up to one and press Circle: Link takes hold of it, and arrows appear.
 
 If you were still pushing the stick when Link took hold, let go of it first. Touching the arrows works too.
 
+## The Goron child
+
+| Vita | What it does |
+|---|---|
+| Stick or D-pad | Walks him |
+| Cross held, with the stick | He walks a little and rolls, steered by the stick (as a stylus kept down on the DS) |
+
 ## Items (boomerang, bombs, bow...)
 
 Choose the item on the touch screen, as on the DS. Then:

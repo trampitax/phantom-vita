@@ -31,6 +31,27 @@ extern "C" int __wrap_ph_pad_slash(NtrCpu* c) {
     return 1;
 }
 
+// Cross held: upstream's movement (ph_pad_move) has the stylus just put down at every refresh; ours holds it on, its time
+// growing, as a stylus kept down would - what has the Goron child roll once he has walked a little (and does nothing
+// else for Link, who runs either way).
+namespace {
+bool g_held_on = false;  // cross held, the stick or the D-pad pushed (Moves::step)
+int g_held_for = 0;      // refreshes the stylus has been held on so
+constexpr uint32_t kTouchDuration = 0x60;  // PlayerControl (as ph_pad_hooks.cpp)
+}  // namespace
+
+extern "C" int __real_ph_pad_move(NtrCpu* c);
+extern "C" int __wrap_ph_pad_move(NtrCpu* c) {
+    const int took = __real_ph_pad_move(c);
+    if (took && g_held_on) {
+        g_held_for = std::min(g_held_for + 1, 0x7FFF);
+        ntr_wr16(c, c->r[4] + kTouchDuration, uint32_t(g_held_for));  // (r4: the PlayerControl, kept by the call)
+    } else if (!g_held_on) {
+        g_held_for = 0;
+    }
+    return took;
+}
+
 namespace play {
 
 namespace {
@@ -89,7 +110,8 @@ bool Moves::in_hand(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed,
     constexpr int kTouch = 6, kEvery = 18;  // an arrow touched so long, and again after so long if nothing came of it
     constexpr float kAway = 33, kDeep = 27;  // from Link to the arrow behind him; the block's size, on the screen
     const int does = link_does(rt);
-    const bool in = !message && does >= kLever && does <= kPull;
+    // (pushing or pulling only after taking the block: the Goron child's roll is the same number, straight after a walk)
+    const bool in = !message && does >= kLever && does <= kPull && (does <= kBlock || hand_ != 0);
     const auto q12 = [&rt](uint32_t a) { return double(int32_t(rt.peek32(a))) / 4096; };
     const double angle = double(rt.peek32(0x027E0FAC) & 0xFFFF) * (6.283185307179586 / 65536);
     float stick_x = p.lx, stick_y = p.ly;
@@ -165,7 +187,7 @@ bool Moves::step(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, in
     const uint32_t control = rt.peek32(0x027E0FB8);  // gPlayerControl; +0x7C: Link moves this refresh
     const bool free = ram(control) && (rt.peek32(control + 0x7C) & 0xFF);
     const bool message = rt.peek32(0x027E0C6C) & 0xFF;
-    blow_ = false;
+    blow_ = false, g_held_on = false;
 
     if (in_hand(rt, p, held, pressed, message, x, y)) {
         if (aim_.profile() != ntr::AimProfile::None) aim_.reset();
@@ -254,6 +276,8 @@ bool Moves::step(ntr::Runtime& rt, Pad& p, uint32_t& held, uint32_t& pressed, in
     }
     if (aim_.profile() != ntr::AimProfile::None) aim_.reset();
     hud_ = {}, drawing_ = thrown_ = false, turned_ = drawn_ = false, shot_ = held_way_ = lift_ = 0, reach_ = 0;
+
+    g_held_on = (held & ntr::KeyB) && !message && ((held & kDpad) || std::hypot(p.lx, p.ly) > 0.25f);
 
     // The sword.
     if (g_stroke > 0) g_stroke--;
